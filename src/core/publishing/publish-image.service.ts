@@ -123,14 +123,12 @@ export class ImagePublishService extends PublishBaseService {
           await this.addTags(page, tags);
         }
 
-        // Submit the note
-        await this.submitPost(page);
-
-        // Wait for completion and check result
-        const noteId = await this.waitForPublishCompletion(page);
+        const noteId = await this.submitPost(page);
 
         // Save cookies
-        await this.getBrowserManager().saveCookiesFromPage(page);
+        await this.getBrowserManager().saveCookiesFromPage(page).catch((error) => {
+          logger.warn('Published successfully, but could not save refreshed cookies:', error);
+        });
 
         return {
           success: true,

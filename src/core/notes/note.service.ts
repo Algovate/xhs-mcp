@@ -56,6 +56,16 @@ interface NoteExtractionData {
 /**
  * CSS selectors for note extraction from Creator Center
  */
+const NOTE_CURRENT_PAGE_SELECTOR = [
+  '[class*="pagination"] [aria-current="page"]', '[class*="pagination"] .page-item.active',
+  '[class*="pagination"] .number.is-active',
+].join(', ');
+
+const NOTE_NEXT_PAGE_SELECTOR = [
+  'button[aria-label="下一页"]', 'button[aria-label="Next page"]', 'button.btn-next',
+  '.pagination .next', '[class*="pagination"] [class*="page-next"]',
+].join(', ');
+
 const NOTE_SELECTORS = {
   NOTE_ELEMENTS: 'div.note',
   TITLE_ELEMENTS: '[class*="raw"], [class*="title"], [class*="name"]',
@@ -97,16 +107,16 @@ export class NoteService extends BaseService {
       await navigateToCreatorCenter(page);
       await verifyCreatorAuth(page, this.getConfig().xhs.loginOkSelector);
 
-      // Extract notes from creator center
-      const notesData = await this.extractNotesFromCreatorCenter(page);
-      const limitedNotes = this.limitNotes(notesData, limit);
+      const { notes, total } = await this.collectNotes(page, limit, cursor);
+      const hasMore = notes.length > limit;
+      const limitedNotes = this.limitNotes(notes, limit);
 
       return {
         success: true,
         data: limitedNotes,
-        total: notesData.length,
-        hasMore: notesData.length > limit,
-        nextCursor: this.getNextCursor(limitedNotes),
+        total,
+        hasMore,
+        ...(hasMore ? { nextCursor: limitedNotes[limitedNotes.length - 1].id } : {}),
         operation: 'getUserNotes',
       } as unknown as UserNotesResult;
     } catch (error) {
@@ -128,8 +138,8 @@ export class NoteService extends BaseService {
    * Validate parameters for getUserNotes method
    */
   private validateGetUserNotesParams(limit: number): void {
-    if (limit <= 0) {
-      throw new NoteParsingError('Limit must be greater than 0', { limit });
+    if (!Number.isInteger(limit) || limit <= 0) {
+      throw new NoteParsingError('Limit must be a positive integer', { limit });
     }
     if (limit > 100) {
       throw new NoteParsingError('Limit cannot exceed 100', { limit });
@@ -354,11 +364,60 @@ export class NoteService extends BaseService {
     }));
   }
 
-  /**
-   * Get next cursor for pagination
-   */
-  private getNextCursor(notes: UserNote[]): string | undefined {
-    return notes.length > 0 ? notes[notes.length - 1].id : undefined;
+  private async collectNotes(page: Page, limit: number, cursor?: string) {
+    const seen = new Set<string>();
+    const visited = new Set<string>();
+    const notes: NoteExtractionData[] = [];
+    let pastCursor = !cursor;
+    const total = await page.$eval('[class*="pagination"][data-total]', (element) =>
+      Number(element.getAttribute('data-total'))
+    ).catch(() => undefined);
+
+    while (notes.length <= limit) {
+      const current = await this.extractNotesFromCreatorCenter(page);
+      const activePage = await page.$eval(NOTE_CURRENT_PAGE_SELECTOR, (element) => element.textContent?.trim())
+        .catch(() => undefined);
+      const fingerprint = JSON.stringify([activePage, current.map(({ id }) => id)]);
+      if (visited.has(fingerprint)) break;
+      visited.add(fingerprint);
+
+      for (const note of current) {
+        if (seen.has(note.id)) continue;
+        seen.add(note.id);
+        if (pastCursor) notes.push(note);
+        else if (note.id === cursor) pastCursor = true;
+      }
+      if (notes.length > limit) break;
+
+      const next = await page.$(NOTE_NEXT_PAGE_SELECTOR);
+      if (!next) break;
+      const enabled = await next.evaluate((element) =>
+        !element.matches(':disabled, [disabled], [aria-disabled="true"], .disabled, .is-disabled') &&
+        element.getClientRects().length > 0
+      );
+      if (!enabled) break;
+
+      const noteMarkers = await page.$$eval(NOTE_SELECTORS.NOTE_ELEMENTS, (elements) =>
+        JSON.stringify(elements.map((element) => element.getAttribute('data-impression')))
+      );
+      await next.click();
+      const updated = await page.waitForFunction((selector, previous, pageSelector, previousPage) => {
+        if (document.querySelector('[class*="pagination"][aria-busy="true"]')) return false;
+        const markers = Array.from(document.querySelectorAll(selector), (element) =>
+          element.getAttribute('data-impression'));
+        const currentPage = document.querySelector(pageSelector)?.textContent?.trim();
+        return markers.length > 0 && (JSON.stringify(markers) !== previous ||
+          (previousPage && currentPage && previousPage !== currentPage));
+      }, { timeout: this.config.browser.defaultTimeout }, NOTE_SELECTORS.NOTE_ELEMENTS, noteMarkers,
+      NOTE_CURRENT_PAGE_SELECTOR, activePage);
+      await updated.dispose();
+    }
+
+    if (!pastCursor) {
+      throw new NoteParsingError('Note cursor was not found. Restart from the first page.', { cursor });
+    }
+    const knownTotal = typeof total === 'number' && Number.isSafeInteger(total) ? total : 0;
+    return { notes, total: Math.max(knownTotal, seen.size) };
   }
 
   /**

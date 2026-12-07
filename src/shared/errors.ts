@@ -101,6 +101,15 @@ export class PublishError extends XHSError {
   }
 }
 
+export class PublishUnconfirmedError extends XHSError {
+  constructor() {
+    super(
+      'Publish result could not be confirmed. Check the Creator Center before submitting again.',
+      'PublishUnconfirmedError'
+    );
+  }
+}
+
 export class InvalidImageError extends PublishError {
   constructor(message: string, context?: XHSErrorContext, originalError?: Error) {
     super(message, context, originalError);

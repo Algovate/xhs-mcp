@@ -4,7 +4,9 @@
 
 import express from 'express';
 import cors from 'cors';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import type { Server as HTTPServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -21,16 +23,39 @@ import {
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 
+interface HTTPServerOptions {
+  readonly host?: string;
+  readonly authToken?: string;
+  readonly allowedOrigins?: readonly string[];
+}
+
+const loopbackHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
+
+function tokenDigest(token: string): Buffer {
+  return createHash('sha256').update(token).digest();
+}
+
 export class XHSHTTPMCPServer {
   private app: express.Application;
   private config: ReturnType<typeof getConfig>;
   private toolHandlers: ToolHandlers;
   private resourceHandlers: ResourceHandlers;
   private transports: Map<string, SSEServerTransport | StreamableHTTPServerTransport> = new Map();
-  private port: number;
+  private httpServer?: HTTPServer;
+  private readonly host: string;
+  private readonly localOnly: boolean;
+  private readonly authDigest?: Buffer;
+  private readonly allowedOrigins: Set<string>;
 
-  constructor(port: number = 3000) {
-    this.port = port;
+  constructor(private readonly port = 3000, options: HTTPServerOptions = {}) {
+    this.host = options.host ?? '127.0.0.1';
+    this.localOnly = loopbackHost.test(this.host) || this.host === '::1';
+    this.allowedOrigins = new Set(options.allowedOrigins);
+    const token = options.authToken?.trim();
+    if (!this.localOnly && !token) {
+      throw new Error('Set XHS_MCP_AUTH_TOKEN to enable a non-loopback HTTP listener.');
+    }
+    this.authDigest = token ? tokenDigest(token) : undefined;
     this.config = getConfig();
     this.toolHandlers = new ToolHandlers();
     this.resourceHandlers = new ResourceHandlers();
@@ -41,16 +66,41 @@ export class XHSHTTPMCPServer {
   }
 
   private setupMiddleware(): void {
-    // Parse JSON bodies
-    this.app.use(express.json());
+    const protectedRoutes = ['/mcp', '/sse', '/messages'];
+    this.app.use(protectedRoutes, (req, res, next) => {
+      const host = req.get('host') ?? '';
+      const origin = req.get('origin');
 
-    // Configure CORS to expose Mcp-Session-Id header for browser-based clients
-    this.app.use(
-      cors({
-        origin: '*', // Allow all origins - adjust as needed for production
-        exposedHeaders: ['Mcp-Session-Id'],
-      })
-    );
+      if (this.localOnly && !loopbackHost.test(host)) {
+        res.status(403).json({ error: 'Host is not allowed' });
+        return;
+      }
+
+      const sameLocalOrigin = this.localOnly && origin === `http://${host}`;
+      if (origin && !sameLocalOrigin && !this.allowedOrigins.has(origin)) {
+        res.status(403).json({ error: 'Origin is not allowed' });
+        return;
+      }
+
+      next();
+    });
+
+    this.app.use(protectedRoutes, cors({
+      origin: true,
+      exposedHeaders: ['Mcp-Session-Id'],
+    }));
+
+    this.app.use(protectedRoutes, (req, res, next) => {
+      if (this.authDigest) {
+        const token = /^Bearer\s+(\S+)$/i.exec(req.get('authorization') ?? '')?.[1];
+        if (!token || !timingSafeEqual(tokenDigest(token), this.authDigest)) {
+          res.set('WWW-Authenticate', 'Bearer').status(401).json({ error: 'Unauthorized' });
+          return;
+        }
+      }
+      next();
+    });
+    this.app.use(express.json());
   }
 
   private setupRoutes(): void {
@@ -254,81 +304,21 @@ export class XHSHTTPMCPServer {
     return server;
   }
 
+  get address(): AddressInfo | string | null {
+    return this.httpServer?.address() ?? null;
+  }
+
   async start(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const server = this.app.listen(this.port, (error?: Error) => {
+    if (this.httpServer) return;
+
+    await new Promise<void>((resolve, reject) => {
+      this.httpServer = this.app.listen(this.port, this.host, (error?: Error) => {
         if (error) {
-          logger.error('Failed to start HTTP server:', error);
+          this.httpServer = undefined;
           reject(error);
           return;
         }
-
-        console.log(`XHS MCP HTTP Server listening on port ${this.port}`);
-        console.log(`
-==============================================
-SUPPORTED TRANSPORT OPTIONS:
-
-1. Streamable HTTP (Protocol version: 2025-03-26)
-   Endpoint: /mcp
-   Methods: GET, POST, DELETE
-   Usage:
-     - Initialize with POST to /mcp
-     - Establish SSE stream with GET to /mcp
-     - Send requests with POST to /mcp
-     - Terminate session with DELETE to /mcp
-
-2. HTTP + SSE (Protocol version: 2024-11-05)
-   Endpoints: /sse (GET) and /messages (POST)
-   Usage:
-     - Establish SSE stream with GET to /sse
-     - Send requests with POST to /messages?sessionId=<id>
-
-3. Health Check
-   Endpoint: /health
-   Method: GET
-   Usage: Check server status and supported transports
-==============================================
-`);
         resolve();
-      });
-
-      // Handle server shutdown
-      process.on('SIGINT', async () => {
-        logger.info('Shutting down HTTP server...');
-
-        for (const [sessionId, transport] of this.transports) {
-          try {
-            logger.info(`Closing transport for session ${sessionId}`);
-            await transport.close();
-          } catch (error) {
-            logger.error(`Error closing transport for session ${sessionId}:`, error);
-          }
-        }
-
-        this.transports.clear();
-        server.close(() => {
-          logger.info('HTTP server shutdown complete');
-          process.exit(0);
-        });
-      });
-
-      process.on('SIGTERM', async () => {
-        logger.info('Shutting down HTTP server...');
-
-        for (const [sessionId, transport] of this.transports) {
-          try {
-            logger.info(`Closing transport for session ${sessionId}`);
-            await transport.close();
-          } catch (error) {
-            logger.error(`Error closing transport for session ${sessionId}:`, error);
-          }
-        }
-
-        this.transports.clear();
-        server.close(() => {
-          logger.info('HTTP server shutdown complete');
-          process.exit(0);
-        });
       });
     });
   }
@@ -343,5 +333,14 @@ SUPPORTED TRANSPORT OPTIONS:
       }
     }
     this.transports.clear();
+
+    const server = this.httpServer;
+    if (server) {
+      this.httpServer = undefined;
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+        server.closeIdleConnections?.();
+      });
+    }
   }
 }

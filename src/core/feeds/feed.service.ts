@@ -24,9 +24,11 @@ import {
   makeFeedDetailUrl,
   extractInitialState,
   isLoggedIn,
+  assertFeedPageAccessible,
 } from '../../shared/xhs.utils';
 import { logger } from '../../shared/logger';
 import { sleep } from '../../shared/utils';
+import { loadSearchResults } from './search-results';
 
 export class FeedService extends BaseService {
   constructor(config: Config, browserManager?: BrowserManager) {
@@ -40,6 +42,7 @@ export class FeedService extends BaseService {
       try {
         await this.getBrowserManager().navigateWithRetry(page, this.getConfig().xhs.homeUrl);
         await sleep(1000);
+        assertFeedPageAccessible(page);
 
         // Check if logged in
         if (!(await isLoggedIn(page))) {
@@ -54,6 +57,7 @@ export class FeedService extends BaseService {
         const maxAttempts = 10;
 
         while (attempts < maxAttempts && !feedData) {
+          assertFeedPageAccessible(page);
           await sleep(2000); // Wait 2 seconds between attempts
           attempts++;
 
@@ -102,7 +106,7 @@ export class FeedService extends BaseService {
         await page.close();
       }
     } catch (error) {
-      if (error instanceof NotLoggedInError || error instanceof FeedParsingError) {
+      if (error instanceof XHSError) {
         throw error;
       }
       logger.error(`Failed to get feed list: ${error}`);
@@ -127,50 +131,9 @@ export class FeedService extends BaseService {
 
       try {
         const searchUrl = makeSearchUrl(trimmedKeyword);
-        await this.getBrowserManager().navigateWithRetry(page, searchUrl);
-
-        // Wait for search results to load with multiple attempts
-        let searchData: string | null = null;
-        let attempts = 0;
-        const maxAttempts = 10;
-
-        while (attempts < maxAttempts && !searchData) {
-          await sleep(2000); // Wait 2 seconds between attempts
-          attempts++;
-
-          searchData = (await page.evaluate(`
-            (() => {
-              if (window.__INITIAL_STATE__ && window.__INITIAL_STATE__.search && window.__INITIAL_STATE__.search.feeds && window.__INITIAL_STATE__.search.feeds._value) {
-                try {
-                  // Try to serialize just the feeds data to avoid circular reference issues
-                  const feedsData = window.__INITIAL_STATE__.search.feeds._value;
-                  return JSON.stringify(feedsData);
-                } catch (e) {
-                  logger.warn('Failed to serialize feeds data:', e.message);
-                  return null;
-                }
-              }
-              return null;
-            })()
-          `)) as string | null;
-
-          if (searchData) {
-            logger.info(`Search results loaded after ${attempts} attempts`);
-            break;
-          }
-        }
-
-        if (!searchData) {
-          throw new FeedParsingError(
-            `Could not extract search results for keyword: ${trimmedKeyword} after ${maxAttempts} attempts`,
-            {
-              keyword: trimmedKeyword,
-              url: searchUrl,
-            }
-          );
-        }
-
-        const feedsValue = JSON.parse(searchData) as unknown[];
+        const feedsValue = await loadSearchResults(page, trimmedKeyword, this.config.browser.defaultTimeout, () =>
+          this.getBrowserManager().navigateWithRetry(page, searchUrl, 'domcontentloaded')
+        );
 
         return {
           success: true,
@@ -183,7 +146,7 @@ export class FeedService extends BaseService {
         await page.close();
       }
     } catch (error) {
-      if (error instanceof FeedError) {
+      if (error instanceof XHSError) {
         throw error;
       }
       logger.error(`Feed search failed for keyword '${trimmedKeyword}': ${error}`);
@@ -211,9 +174,9 @@ export class FeedService extends BaseService {
       try {
         const detailUrl = makeFeedDetailUrl(feedId, xsecToken);
         await this.getBrowserManager().navigateWithRetry(page, detailUrl);
-        await sleep(1000);
-
+        assertFeedPageAccessible(page);
         const state = await extractInitialState(page);
+        assertFeedPageAccessible(page);
 
         const noteData = state?.note as Record<string, unknown>;
         if (!state || !noteData || !noteData.noteDetailMap) {
@@ -244,9 +207,7 @@ export class FeedService extends BaseService {
       }
     } catch (error) {
       if (
-        error instanceof FeedError ||
-        error instanceof FeedNotFoundError ||
-        error instanceof FeedParsingError
+        error instanceof XHSError
       ) {
         throw error;
       }

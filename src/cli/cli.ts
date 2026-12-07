@@ -5,6 +5,7 @@
  */
 
 import { Command } from 'commander';
+import { XHSError } from '../shared/errors';
 import { getConfig } from '../shared/config';
 import { AuthService } from '../core/auth/auth.service';
 import puppeteer from 'puppeteer';
@@ -86,7 +87,7 @@ class CLIUtils {
 
   printError(error: unknown, code?: string): void {
     const message = this.formatErrorMessage(error);
-    const payload = { success: false, message, code: code ?? undefined, status: 'error' } as const;
+    const payload = { success: false, message, code: code ?? (error instanceof XHSError ? error.errorCode : undefined), status: 'error' } as const;
     this.writeJson(payload, 1);
   }
 
@@ -369,12 +370,28 @@ async function main(): Promise<void> {
     .description('Start XHS MCP server (stdio or http mode)')
     .option('-m, --mode <mode>', 'Server mode: stdio or http', 'stdio')
     .option('-p, --port <port>', 'HTTP server port (only for http mode)', '3000')
-    .action(async (opts: { mode?: string; port?: string }) => {
+    .option('--host <host>', 'HTTP bind address', '127.0.0.1')
+    .action(async (opts: { mode?: string; port?: string; host?: string }) => {
       try {
         if (opts.mode === 'http') {
           const port = opts.port ? parseInt(opts.port, 10) : 3000;
-          const httpServer = new XHSHTTPMCPServer(port);
+          const httpServer = new XHSHTTPMCPServer(port, {
+            host: opts.host,
+            authToken: process.env.XHS_MCP_AUTH_TOKEN,
+            allowedOrigins: process.env.XHS_MCP_ALLOWED_ORIGINS?.split(',').map((origin) => origin.trim()).filter(Boolean),
+          });
           await httpServer.start();
+          const address = httpServer.address;
+          console.log(`XHS MCP HTTP Server listening on ${opts.host}:${address && typeof address !== 'string' ? address.port : port}`);
+          const stop = async (): Promise<void> => {
+            try {
+              await httpServer.stop();
+            } finally {
+              process.exit();
+            }
+          };
+          process.once('SIGINT', stop);
+          process.once('SIGTERM', stop);
         } else {
           // In stdio mode, we must not output anything to stdout/stderr except MCP protocol messages
           // This prevents interference with MCP communication
@@ -383,7 +400,7 @@ async function main(): Promise<void> {
         }
       } catch (error) {
         // Only log to stderr if logging is explicitly enabled
-        if (process.env.XHS_ENABLE_LOGGING === 'true') {
+        if (opts.mode === 'http' || process.env.XHS_ENABLE_LOGGING === 'true') {
           process.stderr.write(`Server failed to start: ${error}\n`);
         }
         process.exit(1);

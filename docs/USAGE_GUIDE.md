@@ -34,7 +34,11 @@ npx xhs-mcp login --timeout 120
 npx xhs-mcp status
 ```
 
+通过远程 MCP 使用时，可调用 `xhs_auth_qrcode` 在客户端显示登录二维码。扫码后调用 `xhs_auth_status` 检查登录结果。
+
 ## 📝 内容发布
+
+图文和视频发布超时且结果无法确认时，返回 `PublishUnconfirmedError`。先在创作中心检查本次提交，再决定是否重试。平台明确确认提交而未返回笔记 ID 时，回执省略 `noteId`。
 
 ### 图文发布
 
@@ -115,6 +119,10 @@ npx xhs-mcp search -k "美食"
 ```
 
 ### 当前用户笔记
+
+使用返回的 `nextCursor` 继续翻页。到达末页时 `hasMore` 为 `false`。`total` 优先采用列表显示的总数，若页面没有提供，则表示已读取范围内的去重数量。
+
+从列表取得笔记 ID 后，可用 `xhs_get_note_stats` 查询创作中心的单篇指标。响应采用平台返回的数值，平台未提供的指标会省略。
 
 ```bash
 # 列出当前用户笔记

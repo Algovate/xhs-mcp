@@ -75,12 +75,10 @@ const config = {
     // Web frameworks
     'express',
     'cors',
-    // Browser automation
-    'puppeteer',
+    // Load ESM-capable dependencies through their import entry points.
+    { puppeteer: 'import puppeteer', 'node-fetch': 'import node-fetch' },
     // CLI framework
     'commander',
-    // HTTP client
-    'node-fetch',
     // Type definitions (dev only)
     /^@types\//,
   ],

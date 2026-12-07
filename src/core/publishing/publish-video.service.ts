@@ -10,92 +10,6 @@ import { existsSync, statSync } from 'fs';
 import { PublishBaseService } from './publish-base.service';
 
 export class VideoPublishService extends PublishBaseService {
-  private async waitForVideoPublishCompletion(page: Page): Promise<string | null> {
-    logger.debug('Waiting for video publish completion...');
-
-    let isProcessing = false;
-
-    await this.waitForCondition(
-      async () => {
-        // Check for success indicators
-        const successResult = await this.checkElementForPatterns(
-          page,
-          SELECTORS.SUCCESS_INDICATORS,
-          TEXT_PATTERNS.SUCCESS
-        );
-
-        if (successResult.found) {
-          logger.debug(`Found success indicator: ${successResult.text}`);
-          await sleep(VIDEO_TIMEOUTS.COMPLETION_CHECK);
-          return true;
-        }
-
-        // Check for error indicators
-        const errorResult = await this.checkElementForPatterns(
-          page,
-          SELECTORS.ERROR_INDICATORS,
-          TEXT_PATTERNS.ERROR
-        );
-
-        if (errorResult.found) {
-          throw new PublishError(`Video publish failed with error: ${errorResult.text}`);
-        }
-
-        // Check if we've left the publish page (likely success)
-        const stillOnPage = await this.findElementBySelectors(
-          page,
-          SELECTORS.PUBLISH_PAGE_INDICATORS
-        );
-        if (!stillOnPage) {
-          logger.debug('Left publish page, assuming video publish success');
-          return true;
-        }
-
-        // Check for processing status
-        const processingResult = await this.checkElementForPatterns(
-          page,
-          SELECTORS.PROCESSING_INDICATORS,
-          TEXT_PATTERNS.PROCESSING
-        );
-
-        isProcessing = processingResult.found;
-        if (isProcessing) {
-          logger.debug(`Video still processing: ${processingResult.text}`);
-        }
-
-        // Check for toast messages
-        const toastResult = await this.checkElementForPatterns(
-          page,
-          SELECTORS.TOAST_SELECTORS,
-          TEXT_PATTERNS.SUCCESS
-        );
-
-        if (toastResult.found) {
-          logger.debug(`Found success toast: ${toastResult.text}`);
-          return true;
-        }
-
-        const errorToastResult = await this.checkElementForPatterns(
-          page,
-          SELECTORS.TOAST_SELECTORS,
-          TEXT_PATTERNS.ERROR
-        );
-
-        if (errorToastResult.found) {
-          throw new PublishError(`Video publish failed: ${errorToastResult.text}`);
-        }
-
-        return false;
-      },
-      VIDEO_TIMEOUTS.COMPLETION_TIMEOUT,
-      isProcessing ? 5000 : VIDEO_TIMEOUTS.COMPLETION_CHECK,
-      'Video publish completion timeout - could not determine result after 5 minutes'
-    );
-
-    // Extract note ID after successful completion
-    return await this.extractNoteIdFromPage(page);
-  }
-
   async publishVideo(
     title: string,
     content: string,
@@ -116,7 +30,9 @@ export class VideoPublishService extends PublishBaseService {
         const noteId = await this.executeVideoPublishWorkflow(page, title, content, resolvedVideoPath, tags);
 
         // Save cookies
-        await this.getBrowserManager().saveCookiesFromPage(page);
+        await this.getBrowserManager().saveCookiesFromPage(page).catch((error) => {
+          logger.warn('Published successfully, but could not save refreshed cookies:', error);
+        });
 
         return {
           success: true,
@@ -198,10 +114,7 @@ export class VideoPublishService extends PublishBaseService {
     }
 
     // Submit the video
-    await this.submitPost(page);
-
-    // Wait for completion and check result (videos need longer timeout)
-    return await this.waitForVideoPublishCompletion(page);
+    return await this.submitPost(page, VIDEO_TIMEOUTS.COMPLETION_TIMEOUT);
   }
 
   private validateAndResolveVideoPath(videoPath: string): string {

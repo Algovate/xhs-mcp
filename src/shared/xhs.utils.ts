@@ -4,6 +4,7 @@
 
 import { Page } from 'puppeteer';
 import { logger } from './logger';
+import { NotLoggedInError, XHSError } from './errors';
 
 export const XHS_HOME_URL = 'https://www.xiaohongshu.com';
 export const XHS_EXPLORE_URL = `${XHS_HOME_URL}/explore`;
@@ -26,6 +27,21 @@ export function makeFeedDetailUrl(feedId: string, xsecToken: string): string {
     xsec_source: 'pc_feed',
   });
   return `${XHS_EXPLORE_URL}/${feedId}?${params.toString()}`;
+}
+
+export function assertFeedPageAccessible(page: Page): void {
+  const url = page.url();
+  const path = new URL(url).pathname;
+  if (/^\/website-login\/captcha(?:\/|$)/.test(path)) {
+    throw new XHSError(
+      'Complete the platform verification before retrying',
+      'PageVerificationRequired',
+      { url }
+    );
+  }
+  if (/^\/(?:website-login|login)(?:\/|$)/.test(path)) {
+    throw new NotLoggedInError('Log in before retrying this operation', { url });
+  }
 }
 
 export async function extractInitialState(page: Page): Promise<Record<string, unknown> | null> {

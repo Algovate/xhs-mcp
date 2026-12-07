@@ -203,6 +203,14 @@ app.use(cors({
 
 For production, you should restrict the `origin` to specific domains.
 
+## HTTP Access
+
+The default listener binds to `127.0.0.1`. Set `--host` to choose the bind address. A non-loopback address requires `XHS_MCP_AUTH_TOKEN`. When set, every request to `/mcp`, `/sse`, and `/messages` requires an `Authorization: Bearer <token>` header. Session IDs identify protocol sessions. The public `/health` endpoint reports server health.
+
+Set `XHS_MCP_ALLOWED_ORIGINS` to a comma-separated list of exact browser origins, such as `https://client.example`. Local same-origin browser clients and clients that send no Origin header can also connect. Use HTTPS at the reverse proxy when sending a token over the network.
+
+Remote mode is for a single trusted operator. Clients share the configured Xiaohongshu account. That operator has access to tools that accept server-side file paths, remote media URLs, and browser paths.
+
 ## Security Considerations
 
 ### DNS Rebinding Protection

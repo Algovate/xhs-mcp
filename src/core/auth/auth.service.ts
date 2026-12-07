@@ -16,7 +16,12 @@ import { logger } from '../../shared/logger';
 import { sleep } from '../../shared/utils';
 import { Page } from 'puppeteer';
 
+type LoginQrcode =
+  | { status: 'logged_in' }
+  | { status: 'pending'; png: string; expiresAt: string };
+
 export class AuthService extends BaseService {
+  private qrcodeSession?: { controller: AbortController; ready: Promise<LoginQrcode> };
   constructor(config: Config, browserManager?: BrowserManager) {
     super(config, browserManager);
   }
@@ -52,6 +57,7 @@ export class AuthService extends BaseService {
   }
 
   async login(browserPath?: string, timeout: number = 300): Promise<LoginResult> {
+    this.cancelQrcodeSession();
     try {
       const page = await this.getBrowserManager().createPage(false, browserPath, true);
 
@@ -147,7 +153,87 @@ export class AuthService extends BaseService {
     }
   }
 
+  getLoginQrcode(browserPath?: string, lifetime = 240_000): Promise<LoginQrcode> {
+    if (this.qrcodeSession) return this.qrcodeSession.ready;
+
+    const controller = new AbortController();
+    const ready = this.prepareLoginQrcode(browserPath, lifetime, controller);
+    this.qrcodeSession = { controller, ready };
+    return ready;
+  }
+
+  private async prepareLoginQrcode(
+    browserPath: string | undefined,
+    lifetime: number,
+    controller: AbortController
+  ): Promise<LoginQrcode> {
+    let page: Page | undefined;
+    let waitingForScan = false;
+    try {
+      page = await this.getBrowserManager().createPage(true, browserPath, true);
+      controller.signal.throwIfAborted();
+      await this.getBrowserManager().navigateWithRetry(page, this.config.xhs.exploreUrl, 'domcontentloaded');
+      controller.signal.throwIfAborted();
+
+      const loginSelector = this.config.xhs.loginOkSelector;
+      const qrSelector = '.login-container img.qrcode-img, .login-container .qrcode-img img';
+      const ready = await page.waitForFunction((login, qr) => {
+        if (document.querySelector(login)) return true;
+        const image = document.querySelector<HTMLImageElement>(qr);
+        return !!image && image.complete && image.naturalWidth > 0;
+      }, { timeout: this.config.browser.defaultTimeout, signal: controller.signal }, loginSelector, qrSelector);
+      await ready.dispose();
+      if (await isLoggedIn(page)) return { status: 'logged_in' };
+
+      const image = await page.$(qrSelector);
+      if (!image) throw new LoginFailedError('The login QR code is unavailable');
+      const png = await image.screenshot({ type: 'png', encoding: 'base64' });
+      controller.signal.throwIfAborted();
+      const expiresAt = new Date(Date.now() + lifetime).toISOString();
+      waitingForScan = true;
+      void this.waitForQrcodeScan(page, loginSelector, lifetime, controller);
+      return { status: 'pending', expiresAt, png };
+    } finally {
+      if (!waitingForScan) await this.closeQrcodeSession(controller, page);
+    }
+  }
+
+  private async waitForQrcodeScan(
+    page: Page,
+    loginSelector: string,
+    lifetime: number,
+    controller: AbortController
+  ): Promise<void> {
+    try {
+      await page.waitForSelector(loginSelector, { timeout: lifetime, signal: controller.signal });
+      await this.getBrowserManager().saveCookiesFromPage(page, () =>
+        this.qrcodeSession?.controller === controller && !controller.signal.aborted
+      );
+    } catch (error) {
+      if (!controller.signal.aborted && !(error instanceof Error && error.name === 'TimeoutError')) {
+        logger.warn('QR login session failed:', error);
+      }
+    } finally {
+      await this.closeQrcodeSession(controller, page);
+    }
+  }
+
+  private async closeQrcodeSession(controller: AbortController, page?: Page): Promise<void> {
+    if (this.qrcodeSession?.controller === controller) this.qrcodeSession = undefined;
+    if (page && !page.isClosed()) {
+      await page.close().catch((error) => logger.warn('Could not close QR login page:', error));
+    }
+  }
+
+  private cancelQrcodeSession(): void {
+    const session = this.qrcodeSession;
+    this.qrcodeSession = undefined;
+    session?.controller.abort();
+  }
+
   async logout(): Promise<LoginResult> {
+    this.cancelQrcodeSession();
+    this.getBrowserManager().invalidateCookieWrites();
     try {
       const success = deleteCookiesFile();
 

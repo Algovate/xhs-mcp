@@ -5,6 +5,7 @@
 import { AuthService } from '../../core/auth/auth.service';
 import { FeedService } from '../../core/feeds/feed.service';
 import { PublishService } from '../../core/publishing/publish.service';
+import { NoteStatsService } from '../../core/notes/note-stats.service';
 import { NoteService } from '../../core/notes/note.service';
 import { BrowserManager } from '../../core/browser/browser.manager';
 import { getConfig } from '../../shared/config';
@@ -38,81 +39,80 @@ export interface ToolRequestArgs {
   last_published?: boolean;
 }
 
+type TextToolResponse = ReturnType<typeof createMcpToolResponse>;
+type ToolResponse = Omit<TextToolResponse, 'content'> & {
+  content: Array<
+    TextToolResponse['content'][number] | { type: 'image'; data: string; mimeType: string }
+  >;
+};
+
 export class ToolHandlers {
   private authService: AuthService;
   private feedService: FeedService;
   private publishService: PublishService;
   private noteService: NoteService;
-  private browserManager: BrowserManager;
+  private noteStatsService: NoteStatsService;
 
   constructor() {
     const config = getConfig();
-    this.browserManager = new BrowserManager(config);
-    this.authService = new AuthService(config, this.browserManager);
-    this.feedService = new FeedService(config, this.browserManager);
-    this.publishService = new PublishService(config, this.browserManager);
-    this.noteService = new NoteService(config, this.browserManager);
+    const browserManager = new BrowserManager(config);
+    this.authService = new AuthService(config, browserManager);
+    this.feedService = new FeedService(config, browserManager);
+    this.publishService = new PublishService(config, browserManager);
+    this.noteService = new NoteService(config, browserManager);
+    this.noteStatsService = new NoteStatsService(config, browserManager);
   }
 
-  async handleAuthLogin(
-    browserPath?: string
-  ): Promise<{ content: Array<{ type: string; text: string }> }> {
+  async handleAuthLogin(browserPath?: string): Promise<TextToolResponse> {
     // Start login process in background and return immediately
     // This follows the "instant response" pattern described in README
     this.authService.login(browserPath).catch((error) => {
       safeErrorHandler(error, 'Background login error', logger);
     });
 
-    return {
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify(
-            {
-              success: true,
-              message:
-                'Login process started. A browser window will open for you to complete the login.',
-              status: 'login_started',
-              action: 'browser_opened',
-              instructions: [
-                '1. Complete the login process in the opened browser window',
-                '2. Scan QR code or enter your credentials',
-                '3. Login will be automatically verified and cookies saved',
-                '4. Use xhs_auth_status to check if login completed',
-              ],
-              note: 'The login process runs in the background. You can continue using other tools while login completes.',
-            },
-            null,
-            2
-          ),
-        },
+    return createMcpToolResponse({
+      success: true,
+      message: 'Login process started. A browser window will open for you to complete the login.',
+      status: 'login_started',
+      action: 'browser_opened',
+      instructions: [
+        '1. Complete the login process in the opened browser window',
+        '2. Scan QR code or enter your credentials',
+        '3. Login will be automatically verified and cookies saved',
+        '4. Use xhs_auth_status to check if login completed',
       ],
+      note: 'The login process runs in the background. You can continue using other tools while login completes.',
+    });
+  }
+
+  private async handleAuthQrcode(): Promise<ToolResponse> {
+    const result = await this.authService.getLoginQrcode();
+    if (result.status === 'logged_in') return createMcpToolResponse(result);
+
+    const { png, ...metadata } = result;
+    const response = createMcpToolResponse(metadata);
+    return {
+      ...response,
+      content: [...response.content, { type: 'image', data: png, mimeType: 'image/png' }],
     };
   }
 
-  async handleAuthLogout(): Promise<{ content: Array<{ type: string; text: string }> }> {
+  async handleAuthLogout(): Promise<TextToolResponse> {
     const result = await this.authService.logout();
     return createMcpToolResponse(result);
   }
 
-  async handleAuthStatus(
-    browserPath?: string
-  ): Promise<{ content: Array<{ type: string; text: string }> }> {
+  async handleAuthStatus(browserPath?: string): Promise<TextToolResponse> {
     const result = await this.authService.checkStatus(browserPath);
     return createMcpToolResponse(result);
   }
 
-  async handleDiscoverFeeds(
-    browserPath?: string
-  ): Promise<{ content: Array<{ type: string; text: string }> }> {
+  async handleDiscoverFeeds(browserPath?: string): Promise<TextToolResponse> {
     const result = await this.feedService.getFeedList(browserPath);
     return createMcpToolResponse(result);
   }
 
-  async handleSearchNote(
-    keyword?: string,
-    browserPath?: string
-  ): Promise<{ content: Array<{ type: string; text: string }> }> {
+  async handleSearchNote(keyword?: string, browserPath?: string): Promise<TextToolResponse> {
     validateRequiredParams({ keyword }, ['keyword']);
     const result = await this.feedService.searchFeeds(keyword!, browserPath);
     return createMcpToolResponse(result);
@@ -122,7 +122,7 @@ export class ToolHandlers {
     feedId?: string,
     xsecToken?: string,
     browserPath?: string
-  ): Promise<{ content: Array<{ type: string; text: string }> }> {
+  ): Promise<TextToolResponse> {
     validateRequiredParams({ feedId, xsecToken }, ['feedId', 'xsecToken']);
     const result = await this.feedService.getFeedDetail(feedId!, xsecToken!, browserPath);
     return createMcpToolResponse(result);
@@ -133,7 +133,7 @@ export class ToolHandlers {
     xsecToken?: string,
     note?: string,
     browserPath?: string
-  ): Promise<{ content: Array<{ type: string; text: string }> }> {
+  ): Promise<TextToolResponse> {
     validateRequiredParams({ feedId, xsecToken, note }, ['feedId', 'xsecToken', 'note']);
     const result = await this.feedService.commentOnFeed(feedId!, xsecToken!, note!, browserPath);
     return createMcpToolResponse(result);
@@ -146,7 +146,7 @@ export class ToolHandlers {
     mediaPaths?: string[],
     tags?: string,
     browserPath?: string
-  ): Promise<{ content: Array<{ type: string; text: string }> }> {
+  ): Promise<TextToolResponse> {
     validateRequiredParams({ type, title, content, mediaPaths }, [
       'type',
       'title',
@@ -167,7 +167,7 @@ export class ToolHandlers {
 
     // Execute unified publishing process
     const result = await this.publishService.publishContent(
-      type as 'image' | 'video',
+      type,
       title!,
       content!,
       mediaPaths!,
@@ -181,16 +181,21 @@ export class ToolHandlers {
     limit?: number,
     cursor?: string,
     browserPath?: string
-  ): Promise<{ content: Array<{ type: string; text: string }> }> {
+  ): Promise<TextToolResponse> {
     const result = await this.noteService.getUserNotes(limit, cursor, browserPath);
     return createMcpToolResponse(result);
+  }
+
+  private async handleGetNoteStats(noteId?: string): Promise<TextToolResponse> {
+    const data = await this.noteStatsService.getNoteStats(noteId!);
+    return createMcpToolResponse({ success: true, data });
   }
 
   async handleDeleteNote(
     noteId?: string,
     lastPublished?: boolean,
     browserPath?: string
-  ): Promise<{ content: Array<{ type: string; text: string }> }> {
+  ): Promise<TextToolResponse> {
     if (lastPublished) {
       const result = await this.noteService.deleteLastPublishedNote(browserPath);
       return createMcpToolResponse(result);
@@ -202,64 +207,63 @@ export class ToolHandlers {
     }
   }
 
-  async handleToolRequest(
-    name: string,
-    args: ToolRequestArgs = {}
-  ): Promise<{ content: Array<{ type: string; text: string }> }> {
+  async handleToolRequest(name: string, args: ToolRequestArgs = {}): Promise<ToolResponse> {
     try {
       switch (name) {
         case 'xhs_auth_login':
-          return await this.handleAuthLogin(args?.browser_path as string);
+          return await this.handleAuthLogin(args?.browser_path);
+
+        case 'xhs_auth_qrcode':
+          return await this.handleAuthQrcode();
 
         case 'xhs_auth_logout':
           return await this.handleAuthLogout();
 
         case 'xhs_auth_status':
-          return await this.handleAuthStatus(args?.browser_path as string);
+          return await this.handleAuthStatus(args?.browser_path);
 
         case 'xhs_discover_feeds':
-          return await this.handleDiscoverFeeds(args?.browser_path as string);
+          return await this.handleDiscoverFeeds(args?.browser_path);
 
         case 'xhs_search_note':
-          return await this.handleSearchNote(args?.keyword as string, args?.browser_path as string);
+          return await this.handleSearchNote(args?.keyword, args?.browser_path);
 
         case 'xhs_get_note_detail':
           return await this.handleGetNoteDetail(
-            args?.feed_id as string,
-            args?.xsec_token as string,
-            args?.browser_path as string
+            args?.feed_id,
+            args?.xsec_token,
+            args?.browser_path
           );
 
         case 'xhs_comment_on_note':
           return await this.handleCommentOnNote(
-            args?.feed_id as string,
-            args?.xsec_token as string,
-            args?.note as string,
-            args?.browser_path as string
+            args?.feed_id,
+            args?.xsec_token,
+            args?.note,
+            args?.browser_path
           );
 
         case 'xhs_publish_content':
           return await this.handlePublishContent(
-            args?.type as string,
-            args?.title as string,
-            args?.content as string,
-            args?.media_paths as string[],
-            args?.tags as string,
-            args?.browser_path as string
+            args?.type,
+            args?.title,
+            args?.content,
+            args?.media_paths,
+            args?.tags,
+            args?.browser_path
           );
 
         case 'xhs_get_user_notes':
-          return await this.handleGetUserNotes(
-            args?.limit as number,
-            args?.cursor as string,
-            args?.browser_path as string
-          );
+          return await this.handleGetUserNotes(args?.limit, args?.cursor, args?.browser_path);
+
+        case 'xhs_get_note_stats':
+          return await this.handleGetNoteStats(args.note_id);
 
         case 'xhs_delete_note':
           return await this.handleDeleteNote(
-            args?.note_id as string,
-            args?.last_published as boolean,
-            args?.browser_path as string
+            args?.note_id,
+            args?.last_published,
+            args?.browser_path
           );
 
         default:

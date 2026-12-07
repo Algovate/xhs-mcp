@@ -30,7 +30,7 @@ Unified CLI `xhs-mcp` with built-in MCP server subcommand. Automate XiaoHongShu 
 
 ## 📋 Tools
 
-- `xhs_auth_login`, `xhs_auth_logout`, `xhs_auth_status`
+- `xhs_auth_login`, `xhs_auth_qrcode`, `xhs_auth_logout`, `xhs_auth_status`
 - `xhs_discover_feeds`, `xhs_search_note`, `xhs_get_note_detail`
 - `xhs_comment_on_note`
 - `xhs_get_user_notes`, `xhs_delete_note` (user note management)
@@ -73,6 +73,8 @@ Verify MCP connection:
 ```bash
 echo '{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}' | npx xhs-mcp mcp
 ```
+
+HTTP listens on `127.0.0.1` by default. A remote bind address set with `--host` requires `XHS_MCP_AUTH_TOKEN`.
 
 ## 🧰 CLI
 

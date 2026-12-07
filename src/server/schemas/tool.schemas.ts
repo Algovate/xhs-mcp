@@ -27,6 +27,11 @@ export const XHS_TOOL_SCHEMAS: ToolSchema[] = [
     },
   },
   {
+    name: 'xhs_auth_qrcode',
+    description: 'Display a login QR code in the MCP client and report its expiration. Check completion with xhs_auth_status.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
     name: 'xhs_auth_logout',
     description: 'Logout from XiaoHongShu (clears saved cookies).',
     inputSchema: {
@@ -185,6 +190,15 @@ export const XHS_TOOL_SCHEMAS: ToolSchema[] = [
           description: 'Optional custom browser binary path',
         },
       },
+    },
+  },
+  {
+    name: 'xhs_get_note_stats',
+    description: 'Read Creator Center metrics for one of your notes. Use a note ID from xhs_get_user_notes.',
+    inputSchema: {
+      type: 'object',
+      properties: { note_id: { type: 'string', description: 'ID of a note in your Creator Center' } },
+      required: ['note_id'],
     },
   },
   {

@@ -168,44 +168,21 @@ export async function retryWithBackoff<T>(
  */
 export function createMcpToolResponse<T = unknown>(
   data: T
-): { content: Array<{ type: string; text: string }> } {
+): { content: Array<{ type: 'text'; text: string }>; isError?: true } {
+  const isError = data != null && typeof data === 'object' && 'success' in data && data.success === false;
   return {
-    content: [
-      {
-        type: 'text',
-        text: JSON.stringify(data, null, 2),
-      },
-    ],
+    content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+    ...(isError ? { isError: true } : {}),
   };
 }
 
 /**
- * Create a standardized MCP error response
- * @param error - Error to format
- * @returns Standardized MCP error response format
+ * Create a standardized MCP error response.
  */
-export function createMcpErrorResponse(error: unknown): {
-  content: Array<{ type: string; text: string }>;
-} {
-  const errorData =
-    error instanceof Error
-      ? {
-          success: false,
-          error: 'UnknownError',
-          message: error.message,
-        }
-      : {
-          success: false,
-          error: 'UnknownError',
-          message: String(error),
-        };
-
-  return {
-    content: [
-      {
-        type: 'text',
-        text: JSON.stringify(errorData, null, 2),
-      },
-    ],
-  };
+export function createMcpErrorResponse(error: unknown): ReturnType<typeof createMcpToolResponse> {
+  return createMcpToolResponse({
+    success: false,
+    error: 'UnknownError',
+    message: error instanceof Error ? error.message : String(error),
+  });
 }

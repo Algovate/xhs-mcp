@@ -9,16 +9,18 @@ import { getConfig } from '../../shared/config';
 import { loadCookies, saveCookies } from '../../shared/cookies';
 import { logger } from '../../shared/logger';
 import { sleep } from '../../shared/utils';
-import { BrowserPoolService, ManagedBrowser, BrowserPoolOptions } from './browser-pool.service';
+import { BrowserPoolService, BrowserPoolOptions } from './browser-pool.service';
 
 export class BrowserManager {
   private config: Config;
-  private browser: Browser | null = null;
+  private readonly browsers = new Map<string, Promise<Browser>>();
   private browserPool: BrowserPoolService | null = null;
   private usePool: boolean = false;
   private poolOptions?: BrowserPoolOptions;
   private trackedPages: Set<Page> = new Set();
   private maxTrackedPages: number = 10;
+  private cookieGeneration = 0;
+  private readonly pageCookieGenerations = new WeakMap<Page, number>();
 
   constructor(config?: Config, usePool: boolean = false, poolOptions?: BrowserPoolOptions) {
     this.config = config || getConfig();
@@ -35,42 +37,19 @@ export class BrowserManager {
     executablePath?: string,
     shouldLoadCookies: boolean = true
   ): Promise<Page> {
+    const generation = this.cookieGeneration;
     try {
-      // Use browser pool if enabled
-      if (this.usePool && this.browserPool) {
-        return await this.createPageFromPool(shouldLoadCookies);
-      }
+      const pool = this.usePool ? this.browserPool : null;
+      const page = pool
+        ? await this.openPooledPage(pool)
+        : await this.openIsolatedPage(headless ?? this.config.browser.headlessDefault, executablePath);
 
-      // Fallback to traditional browser management
-      // Launch browser if not already launched
-      if (!this.browser) {
-        this.browser = await this.launchBrowser(headless, executablePath);
-      }
-
-      // Create new page
-      const page = await this.browser.newPage();
-
-      // Track page for cleanup
-      this.trackedPages.add(page);
-      page.once('close', () => {
-        this.trackedPages.delete(page);
-      });
-
-      // Auto-cleanup if too many pages are open (leak detection)
-      if (this.trackedPages.size > this.maxTrackedPages) {
-        logger.warn(`Tracked pages (${this.trackedPages.size}) exceeds threshold (${this.maxTrackedPages}), forcing cleanup`);
-        await this.closeAllPages();
-      }
-
-      // Configure page timeouts
+      this.pageCookieGenerations.set(page, generation);
       page.setDefaultTimeout(this.config.browser.defaultTimeout);
       page.setDefaultNavigationTimeout(this.config.browser.navigationTimeout);
-
-      // Load cookies if requested
       if (shouldLoadCookies) {
         await this.loadCookiesIntoPage(page);
       }
-
       return page;
     } catch (error) {
       logger.error(`Browser page creation error: ${error}`);
@@ -78,54 +57,51 @@ export class BrowserManager {
     }
   }
 
-  /**
-   * Create a page using the browser pool
-   */
-  private async createPageFromPool(shouldLoadCookies: boolean = true): Promise<Page> {
-    if (!this.browserPool) {
-      throw new XHSError('Browser pool not initialized', 'BrowserPoolError');
-    }
+  private getOrLaunchBrowser(headless: boolean, executablePath?: string): Promise<Browser> {
+    const key = JSON.stringify([headless, executablePath]);
+    const existing = this.browsers.get(key);
+    if (existing) return existing;
 
-    const managedBrowser = await this.browserPool.acquireBrowser();
+    const opening = this.launchBrowser(headless, executablePath);
+    this.browsers.set(key, opening);
+    const forget = () => {
+      if (this.browsers.get(key) === opening) this.browsers.delete(key);
+    };
+    void opening.then((browser) => browser.once('disconnected', forget), forget);
+    return opening;
+  }
 
+  private async openIsolatedPage(headless: boolean, executablePath?: string): Promise<Page> {
+    const browser = await this.getOrLaunchBrowser(headless, executablePath);
+    const context = await browser.createBrowserContext();
     try {
-      // Create new page from the managed browser context
-      const page = await managedBrowser.context.newPage();
-
-      // Configure page timeouts
-      page.setDefaultTimeout(this.config.browser.defaultTimeout);
-      page.setDefaultNavigationTimeout(this.config.browser.navigationTimeout);
-
-      // Load cookies if requested
-      if (shouldLoadCookies) {
-        await this.loadCookiesIntoPage(page);
+      const page = await context.newPage();
+      if (this.trackedPages.size >= this.maxTrackedPages) {
+        throw new XHSError('Too many browser pages are open. Retry when another operation completes.', 'BrowserBusy');
       }
-
-      // Store reference to managed browser for cleanup
-      (page as Page & { _managedBrowser?: ManagedBrowser })._managedBrowser = managedBrowser;
-
-      // Set up page close handler to release browser back to pool
-      let released = false;
-      const releaseBrowser = async () => {
-        if (released) return;
-        released = true;
-        try {
-          await this.browserPool!.releaseBrowser(managedBrowser);
-        } catch (error) {
-          logger.warn(`Error releasing browser back to pool: ${error}`);
-        }
-      };
-
-      page.once('close', releaseBrowser);
-
+      this.trackedPages.add(page);
+      page.once('close', () => {
+        this.trackedPages.delete(page);
+        void context.close().catch((error) => logger.warn('Could not close browser context:', error));
+      });
       return page;
     } catch (error) {
-      // Release browser back to pool on error
-      try {
-        await this.browserPool.releaseBrowser(managedBrowser);
-      } catch (releaseError) {
-        logger.warn(`Error releasing browser after page creation failure: ${releaseError}`);
-      }
+      await context.close().catch(() => {});
+      throw error;
+    }
+  }
+
+  private async openPooledPage(pool: BrowserPoolService): Promise<Page> {
+    const lease = await pool.acquireBrowser();
+    const release = () => pool.releaseBrowser(lease).catch((error) => {
+      logger.warn('Could not release pooled browser:', error);
+    });
+    try {
+      const page = await lease.context.newPage();
+      page.once('close', release);
+      return page;
+    } catch (error) {
+      await release();
       throw error;
     }
   }
@@ -193,23 +169,37 @@ export class BrowserManager {
     }
   }
 
-  async saveCookiesFromPage(page: Page): Promise<void> {
+  invalidateCookieWrites(): void {
+    this.cookieGeneration++;
+  }
+
+  async saveCookiesFromPage(page: Page, shouldSave = () => true): Promise<void> {
     try {
-      const cookies = await page.cookies();
+      const canSave = () => {
+        const generation = this.pageCookieGenerations.get(page);
+        return (generation === undefined || generation === this.cookieGeneration) && shouldSave();
+      };
+      if (!canSave()) return;
+      const session = await page.createCDPSession();
+      const { cookies } = await session.send('Storage.getCookies', {
+        browserContextId: page.browserContext().id,
+      }).finally(() => session.detach().catch(() => {}));
 
       // Convert Puppeteer cookie format to app format
-      const appCookies: Cookie[] = cookies.map((cookie) => ({
-        name: cookie.name,
-        value: cookie.value,
-        domain: cookie.domain,
-        path: cookie.path,
-        expires: cookie.expires,
-        httpOnly: cookie.httpOnly,
-        secure: cookie.secure,
-        sameSite: cookie.sameSite as 'Strict' | 'Lax' | 'None',
-      }));
+      const appCookies: Cookie[] = cookies
+        .filter(({ domain }) => /(?:^|\.)xiaohongshu\.com$/i.test(domain))
+        .map(({ name, value, domain, path, expires, httpOnly, secure, sameSite }) => ({
+          name,
+          value,
+          domain,
+          path,
+          expires,
+          httpOnly,
+          secure,
+          sameSite,
+        }));
 
-      saveCookies(appCookies);
+      if (canSave()) saveCookies(appCookies);
     } catch (error) {
       logger.error(`Failed to save cookies: ${error}`);
       throw this.handlePuppeteerError(error as Error, 'save_cookies');
@@ -292,16 +282,12 @@ export class BrowserManager {
     // Close all tracked pages before closing browser
     await this.closeAllPages();
 
-    // Cleanup traditional browser instance
-    if (this.browser) {
-      try {
-        await this.browser.close();
-      } catch (error) {
-        logger.warn(`Error closing browser: ${error}`);
-      } finally {
-        this.browser = null;
-      }
-    }
+    const browsers = Array.from(this.browsers.values());
+    this.browsers.clear();
+    await Promise.allSettled(browsers.map(async (opening) => {
+      const browser = await opening;
+      await browser.close();
+    }));
   }
 
   /**

@@ -32,10 +32,10 @@
 
 ## 📋 可用工具
 
-- `xhs_auth_login`、`xhs_auth_logout`、`xhs_auth_status`
+- `xhs_auth_login`、`xhs_auth_qrcode`、`xhs_auth_logout`、`xhs_auth_status`
 - `xhs_discover_feeds`、`xhs_search_note`、`xhs_get_note_detail`
 - `xhs_comment_on_note`
-- `xhs_get_user_notes`、`xhs_delete_note`（用户笔记管理）
+- `xhs_get_user_notes`、`xhs_get_note_stats`、`xhs_delete_note`（用户笔记管理和指标）
 - `xhs_publish_content`（统一发布接口：`type`、`title`、`content`、`media_paths`、`tags`）
   - **图片发布**：1-18个图片文件或URL
   - **视频发布**：恰好1个视频文件
@@ -97,6 +97,8 @@ HTTP 服务器支持：
 - **健康检查** - 端点：`/health`
 
 详细文档请参考：[HTTP Transports](./docs/HTTP_TRANSPORTS.md)
+
+HTTP 默认监听 `127.0.0.1`。使用 `--host` 开放远程监听时，须配置 `XHS_MCP_AUTH_TOKEN`。
 
 ## 🧰 CLI 子命令
 
