@@ -9,14 +9,22 @@ import { sleep } from '../../shared/utils';
 import { existsSync, statSync } from 'fs';
 import { PublishBaseService } from './publish-base.service';
 
+import { validatePublishVisibility } from './publish-editor';
+import type { PublishDeclarations, PublishVisibility } from './publish.types';
+import { validatePublishDeclarations } from './publish-declarations';
+
 export class VideoPublishService extends PublishBaseService {
   async publishVideo(
     title: string,
     content: string,
     videoPath: string,
     tags: string = '',
-    browserPath?: string
+    browserPath?: string,
+    visibility?: PublishVisibility,
+    declarations?: PublishDeclarations
   ): Promise<PublishResult> {
+    validatePublishVisibility(visibility);
+    validatePublishDeclarations(declarations);
     // Validate inputs
     this.validateVideoInputs(title, content, videoPath);
 
@@ -27,7 +35,7 @@ export class VideoPublishService extends PublishBaseService {
       const page = await this.getBrowserManager().createPage(false, browserPath, true);
 
       try {
-        const noteId = await this.executeVideoPublishWorkflow(page, title, content, resolvedVideoPath, tags);
+        const noteId = await this.executeVideoPublishWorkflow(page, title, content, resolvedVideoPath, tags, visibility, declarations);
 
         // Save cookies
         await this.getBrowserManager().saveCookiesFromPage(page).catch((error) => {
@@ -76,7 +84,9 @@ export class VideoPublishService extends PublishBaseService {
     title: string,
     content: string,
     videoPath: string,
-    tags: string
+    tags: string,
+    visibility?: PublishVisibility,
+    declarations?: PublishDeclarations
   ): Promise<string | null> {
     // Navigate to video upload page
     await this.getBrowserManager().navigateWithRetry(
@@ -108,10 +118,7 @@ export class VideoPublishService extends PublishBaseService {
     // Fill in content
     await this.fillContent(page, content);
 
-    // Add tags if provided
-    if (tags) {
-      await this.addTags(page, tags);
-    }
+    await this.preparePublishForm(page, tags, visibility, declarations);
 
     // Submit the video
     return await this.submitPost(page, VIDEO_TIMEOUTS.COMPLETION_TIMEOUT);

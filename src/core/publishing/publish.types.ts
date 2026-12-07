@@ -4,6 +4,19 @@
 
 import { PublishResult } from '../../shared/types';
 
+export const PUBLISH_VISIBILITY_LABELS = {
+  public: '公开可见',
+  private: '仅自己可见',
+  friends: '仅互关好友可见',
+} as const;
+
+export type PublishVisibility = keyof typeof PUBLISH_VISIBILITY_LABELS;
+
+export interface PublishDeclarations {
+  original?: boolean;
+  aiGenerated?: boolean;
+}
+
 export interface PublishServiceConfig {
   config: any; // Will be properly typed when we import Config
 }

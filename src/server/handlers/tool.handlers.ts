@@ -4,6 +4,8 @@
 
 import { AuthService } from '../../core/auth/auth.service';
 import { FeedService } from '../../core/feeds/feed.service';
+import type { SearchFilters } from '../../core/feeds/search-filters';
+import type { PublishDeclarations, PublishVisibility } from '../../core/publishing/publish.types';
 import { PublishService } from '../../core/publishing/publish.service';
 import { NoteStatsService } from '../../core/notes/note-stats.service';
 import { NoteService } from '../../core/notes/note.service';
@@ -25,14 +27,19 @@ import { assertTitleWidthValid } from '../../shared/title-validator';
 export interface ToolRequestArgs {
   browser_path?: string;
   keyword?: string;
+  filters?: SearchFilters;
   feed_id?: string;
   xsec_token?: string;
+  comment_limit?: number;
   note?: string;
   type?: string;
   title?: string;
   content?: string;
   media_paths?: string[];
   tags?: string;
+  visibility?: PublishVisibility;
+  is_original?: boolean;
+  is_ai_generated?: boolean;
   limit?: number;
   cursor?: string;
   note_id?: string;
@@ -112,19 +119,29 @@ export class ToolHandlers {
     return createMcpToolResponse(result);
   }
 
-  async handleSearchNote(keyword?: string, browserPath?: string): Promise<TextToolResponse> {
+  async handleSearchNote(
+    keyword?: string,
+    browserPath?: string,
+    filters?: SearchFilters
+  ): Promise<TextToolResponse> {
     validateRequiredParams({ keyword }, ['keyword']);
-    const result = await this.feedService.searchFeeds(keyword!, browserPath);
+    const result = await this.feedService.searchFeeds(keyword!, browserPath, filters);
     return createMcpToolResponse(result);
   }
 
   async handleGetNoteDetail(
     feedId?: string,
     xsecToken?: string,
-    browserPath?: string
+    browserPath?: string,
+    commentLimit?: number
   ): Promise<TextToolResponse> {
     validateRequiredParams({ feedId, xsecToken }, ['feedId', 'xsecToken']);
-    const result = await this.feedService.getFeedDetail(feedId!, xsecToken!, browserPath);
+    const result = await this.feedService.getFeedDetail(
+      feedId!,
+      xsecToken!,
+      browserPath,
+      commentLimit
+    );
     return createMcpToolResponse(result);
   }
 
@@ -145,7 +162,9 @@ export class ToolHandlers {
     content?: string,
     mediaPaths?: string[],
     tags?: string,
-    browserPath?: string
+    browserPath?: string,
+    visibility?: PublishVisibility,
+    declarations?: PublishDeclarations
   ): Promise<TextToolResponse> {
     validateRequiredParams({ type, title, content, mediaPaths }, [
       'type',
@@ -172,7 +191,9 @@ export class ToolHandlers {
       content!,
       mediaPaths!,
       tags,
-      browserPath
+      browserPath,
+      visibility,
+      declarations
     );
     return createMcpToolResponse(result);
   }
@@ -226,13 +247,14 @@ export class ToolHandlers {
           return await this.handleDiscoverFeeds(args?.browser_path);
 
         case 'xhs_search_note':
-          return await this.handleSearchNote(args?.keyword, args?.browser_path);
+          return await this.handleSearchNote(args?.keyword, args?.browser_path, args?.filters);
 
         case 'xhs_get_note_detail':
           return await this.handleGetNoteDetail(
             args?.feed_id,
             args?.xsec_token,
-            args?.browser_path
+            args?.browser_path,
+            args?.comment_limit
           );
 
         case 'xhs_comment_on_note':
@@ -250,7 +272,9 @@ export class ToolHandlers {
             args?.content,
             args?.media_paths,
             args?.tags,
-            args?.browser_path
+            args?.browser_path,
+            args?.visibility,
+            { original: args?.is_original, aiGenerated: args?.is_ai_generated }
           );
 
         case 'xhs_get_user_notes':

@@ -169,7 +169,8 @@ export async function retryWithBackoff<T>(
 export function createMcpToolResponse<T = unknown>(
   data: T
 ): { content: Array<{ type: 'text'; text: string }>; isError?: true } {
-  const isError = data != null && typeof data === 'object' && 'success' in data && data.success === false;
+  const isError =
+    data != null && typeof data === 'object' && 'success' in data && data.success === false;
   return {
     content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
     ...(isError ? { isError: true } : {}),

@@ -29,6 +29,8 @@ import {
 import { logger } from '../../shared/logger';
 import { sleep } from '../../shared/utils';
 import { loadSearchResults } from './search-results';
+import { loadFeedComments, validateCommentLimit } from './feed-comments';
+import { openSearchFilter, resolveSearchFilters, type SearchFilters } from './search-filters';
 
 export class FeedService extends BaseService {
   constructor(config: Config, browserManager?: BrowserManager) {
@@ -119,21 +121,32 @@ export class FeedService extends BaseService {
     }
   }
 
-  async searchFeeds(keyword: string, browserPath?: string): Promise<SearchResult> {
+  async searchFeeds(keyword: string, browserPath?: string, filters?: SearchFilters): Promise<SearchResult> {
     if (!keyword || !keyword.trim()) {
       throw new FeedError('Search keyword cannot be empty');
     }
 
     const trimmedKeyword = keyword.trim();
+    const options = resolveSearchFilters(filters);
 
     try {
       const page = await this.getBrowserManager().createPage(true, browserPath, true);
 
       try {
         const searchUrl = makeSearchUrl(trimmedKeyword);
-        const feedsValue = await loadSearchResults(page, trimmedKeyword, this.config.browser.defaultTimeout, () =>
+        const timeout = this.config.browser.defaultTimeout;
+        let feedsValue = await loadSearchResults(page, trimmedKeyword, timeout, () =>
           this.getBrowserManager().navigateWithRetry(page, searchUrl, 'domcontentloaded')
         );
+
+        for (const filter of options) {
+          const option = await openSearchFilter(page, filter, Math.min(timeout, 5000));
+          try {
+            feedsValue = await loadSearchResults(page, trimmedKeyword, timeout, () => option.click());
+          } finally {
+            await option.dispose();
+          }
+        }
 
         return {
           success: true,
@@ -162,11 +175,13 @@ export class FeedService extends BaseService {
   async getFeedDetail(
     feedId: string,
     xsecToken: string,
-    browserPath?: string
+    browserPath?: string,
+    commentLimit?: number
   ): Promise<FeedDetailResult> {
     if (!feedId || !xsecToken) {
       throw new FeedError('Both feed_id and xsec_token are required');
     }
+    validateCommentLimit(commentLimit);
 
     try {
       const page = await this.getBrowserManager().createPage(true, browserPath, true);
@@ -195,6 +210,9 @@ export class FeedService extends BaseService {
         }
 
         const detail = noteDetailMap[feedId] as Record<string, unknown>;
+        if (commentLimit !== undefined) {
+          detail.comments = await loadFeedComments(page, feedId, commentLimit, this.config.browser.defaultTimeout);
+        }
 
         return {
           success: true,

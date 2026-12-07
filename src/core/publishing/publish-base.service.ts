@@ -11,6 +11,9 @@ import { logger } from '../../shared/logger';
 import { sleep } from '../../shared/utils';
 import { ImageDownloader } from '../../shared/image-downloader';
 import { submitPublishForm } from './publish-submission';
+import { insertPublishTopics, setPublishVisibility } from './publish-editor';
+import type { PublishDeclarations, PublishVisibility } from './publish.types';
+import { applyPublishDeclarations } from './publish-declarations';
 import { COMMON_STATUS_SELECTORS, COMMON_TEXT_PATTERNS, COMMON_FILE_SELECTORS } from '../../shared/selectors';
 
 // Constants for video publishing
@@ -435,53 +438,23 @@ export abstract class PublishBaseService extends BaseService {
     }
   }
 
-  protected async inputTags(page: Page, contentElement: any, tags: string): Promise<void> {
-    const tagList = tags
-      .split(',')
-      .map((tag) => tag.trim())
-      .filter((tag) => tag.length > 0);
-
-    for (const tag of tagList) {
-      await this.inputTag(page, contentElement, tag);
+  protected async preparePublishForm(
+    page: Page,
+    tags: string,
+    visibility?: PublishVisibility,
+    declarations?: PublishDeclarations
+  ): Promise<void> {
+    const topicNames = tags.split(',').map((tag) => tag.trim().replace(/^#+/, '').trim()).filter(Boolean);
+    if (topicNames.length > 0) {
+      const editor = await this.findContentElement(page);
+      if (!editor) throw new PublishError('Could not find the topic editor');
+      await insertPublishTopics(page, editor, topicNames, Math.min(this.config.browser.defaultTimeout, 2500));
     }
-  }
-
-  protected async inputTag(page: Page, contentElement: any, tag: string): Promise<void> {
-    try {
-      // Type the tag
-      await contentElement.type(`#${tag}`);
-      await sleep(1000);
-
-      // Try to find topic suggestion container
-      const topicContainer = await page.$('#creator-editor-topic-container');
-
-      if (topicContainer) {
-        const firstItem = await topicContainer.$('.item');
-        if (firstItem) {
-          await firstItem.click();
-          await sleep(500);
-        }
-      } else {
-        // Press Enter to confirm the tag
-        await contentElement.press('Enter');
-        await sleep(500);
-        // Press Space to separate tags
-        await contentElement.press('Space');
-        await sleep(200);
-      }
-    } catch (error) {
-      logger.warn(`Failed to add tag ${tag}: ${error}`);
+    if (visibility !== undefined) {
+      await setPublishVisibility(page, visibility, Math.min(this.config.browser.defaultTimeout, 5000));
     }
-  }
-
-  protected async addTags(page: Page, tags: string): Promise<void> {
-    try {
-      const contentElement = await this.findContentElement(page);
-      if (contentElement) {
-        await this.inputTags(page, contentElement, tags);
-      }
-    } catch (error) {
-      logger.warn(`Failed to add tags: ${error}`);
+    if (declarations) {
+      await applyPublishDeclarations(page, declarations, Math.min(this.config.browser.defaultTimeout, 5000));
     }
   }
 

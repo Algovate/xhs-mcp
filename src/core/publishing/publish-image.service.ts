@@ -8,14 +8,22 @@ import { existsSync, statSync } from 'fs';
 import { join } from 'path';
 import { PublishBaseService } from './publish-base.service';
 
+import { validatePublishVisibility } from './publish-editor';
+import type { PublishDeclarations, PublishVisibility } from './publish.types';
+import { validatePublishDeclarations } from './publish-declarations';
+
 export class ImagePublishService extends PublishBaseService {
   async publishNote(
     title: string,
     content: string,
     imagePaths: string[],
     tags: string = '',
-    browserPath?: string
+    browserPath?: string,
+    visibility?: PublishVisibility,
+    declarations?: PublishDeclarations
   ): Promise<PublishResult> {
+    validatePublishVisibility(visibility);
+    validatePublishDeclarations(declarations);
     // Validate inputs
     if (!title?.trim()) {
       throw new PublishError('Note title cannot be empty');
@@ -118,10 +126,7 @@ export class ImagePublishService extends PublishBaseService {
         // Fill in content
         await this.fillContent(page, content);
 
-        // Add tags if provided
-        if (tags) {
-          await this.addTags(page, tags);
-        }
+        await this.preparePublishForm(page, tags, visibility, declarations);
 
         const noteId = await this.submitPost(page);
 

@@ -47,7 +47,10 @@ export class XHSHTTPMCPServer {
   private readonly authDigest?: Buffer;
   private readonly allowedOrigins: Set<string>;
 
-  constructor(private readonly port = 3000, options: HTTPServerOptions = {}) {
+  constructor(
+    private readonly port = 3000,
+    options: HTTPServerOptions = {}
+  ) {
     this.host = options.host ?? '127.0.0.1';
     this.localOnly = loopbackHost.test(this.host) || this.host === '::1';
     this.allowedOrigins = new Set(options.allowedOrigins);
@@ -85,10 +88,13 @@ export class XHSHTTPMCPServer {
       next();
     });
 
-    this.app.use(protectedRoutes, cors({
-      origin: true,
-      exposedHeaders: ['Mcp-Session-Id'],
-    }));
+    this.app.use(
+      protectedRoutes,
+      cors({
+        origin: true,
+        exposedHeaders: ['Mcp-Session-Id'],
+      })
+    );
 
     this.app.use(protectedRoutes, (req, res, next) => {
       if (this.authDigest) {
@@ -338,7 +344,7 @@ export class XHSHTTPMCPServer {
     if (server) {
       this.httpServer = undefined;
       await new Promise<void>((resolve, reject) => {
-        server.close((error) => error ? reject(error) : resolve());
+        server.close((error) => (error ? reject(error) : resolve()));
         server.closeIdleConnections?.();
       });
     }

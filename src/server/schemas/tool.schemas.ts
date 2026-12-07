@@ -2,6 +2,10 @@
  * Tool schemas for XHS MCP Server
  */
 
+import { MAX_COMMENT_LIMIT } from '../../core/feeds/feed-comments';
+import { SEARCH_FILTER_GROUPS } from '../../core/feeds/search-filters';
+import { PUBLISH_VISIBILITY_LABELS } from '../../core/publishing/publish.types';
+
 export interface ToolSchema {
   name: string;
   description: string;
@@ -28,7 +32,8 @@ export const XHS_TOOL_SCHEMAS: ToolSchema[] = [
   },
   {
     name: 'xhs_auth_qrcode',
-    description: 'Display a login QR code in the MCP client and report its expiration. Check completion with xhs_auth_status.',
+    description:
+      'Display a login QR code in the MCP client and report its expiration. Check completion with xhs_auth_status.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -75,6 +80,17 @@ export const XHS_TOOL_SCHEMAS: ToolSchema[] = [
           type: 'string',
           description: 'Search keyword (required)',
         },
+        filters: {
+          type: 'object',
+          additionalProperties: false,
+          properties: Object.fromEntries(
+            Object.entries(SEARCH_FILTER_GROUPS).map(([field, group]) => [
+              field,
+              { type: 'string', enum: group.values, description: group.label },
+            ])
+          ),
+          description: 'Optional sorting, note type, and publication time filters',
+        },
         browser_path: {
           type: 'string',
           description: 'Optional custom browser binary path',
@@ -96,6 +112,12 @@ export const XHS_TOOL_SCHEMAS: ToolSchema[] = [
         xsec_token: {
           type: 'string',
           description: 'Security token for the feed (required)',
+        },
+        comment_limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: MAX_COMMENT_LIMIT,
+          description: 'Optionally load up to this many top-level comments, with no nested replies',
         },
         browser_path: {
           type: 'string',
@@ -163,6 +185,20 @@ export const XHS_TOOL_SCHEMAS: ToolSchema[] = [
           type: 'string',
           description: 'Comma-separated tags (optional)',
         },
+        visibility: {
+          type: 'string',
+          enum: Object.keys(PUBLISH_VISIBILITY_LABELS),
+          description:
+            'Optional audience: public, private (only yourself), or friends (mutual follows)',
+        },
+        is_original: {
+          type: 'boolean',
+          description: 'Set true to declare the note as original',
+        },
+        is_ai_generated: {
+          type: 'boolean',
+          description: 'Set true to declare that the note contains AI-generated content',
+        },
         browser_path: {
           type: 'string',
           description: 'Optional custom browser binary path',
@@ -194,10 +230,13 @@ export const XHS_TOOL_SCHEMAS: ToolSchema[] = [
   },
   {
     name: 'xhs_get_note_stats',
-    description: 'Read Creator Center metrics for one of your notes. Use a note ID from xhs_get_user_notes.',
+    description:
+      'Read Creator Center metrics for one of your notes. Use a note ID from xhs_get_user_notes.',
     inputSchema: {
       type: 'object',
-      properties: { note_id: { type: 'string', description: 'ID of a note in your Creator Center' } },
+      properties: {
+        note_id: { type: 'string', description: 'ID of a note in your Creator Center' },
+      },
       required: ['note_id'],
     },
   },

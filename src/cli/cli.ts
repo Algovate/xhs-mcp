@@ -13,6 +13,8 @@ import { spawnSync } from 'node:child_process';
 import { XHSMCPServer, XHSHTTPMCPServer } from '../server/index';
 import { XHS_TOOL_SCHEMAS } from '../server/schemas/tool.schemas';
 import { FeedService } from '../core/feeds/feed.service';
+import type { SearchFilters } from '../core/feeds/search-filters';
+import type { PublishVisibility } from '../core/publishing/publish.types';
 import { PublishService } from '../core/publishing/publish.service';
 import { NoteService } from '../core/notes/note.service';
 
@@ -87,7 +89,12 @@ class CLIUtils {
 
   printError(error: unknown, code?: string): void {
     const message = this.formatErrorMessage(error);
-    const payload = { success: false, message, code: code ?? (error instanceof XHSError ? error.errorCode : undefined), status: 'error' } as const;
+    const payload = {
+      success: false,
+      message,
+      code: code ?? (error instanceof XHSError ? error.errorCode : undefined),
+      status: 'error',
+    } as const;
     this.writeJson(payload, 1);
   }
 
@@ -227,15 +234,30 @@ async function main(): Promise<void> {
     .description('Search notes by keyword')
     .requiredOption('-k, --keyword <keyword>', 'Search keyword')
     .option('-b, --browser-path <path>', 'Custom browser binary path')
-    .action(async (opts: { keyword: string; browserPath?: string }) => {
-      const feedService = new FeedService(config);
-      try {
-        const result = await feedService.searchFeeds(opts.keyword, opts.browserPath);
-        utils.printSuccess(result);
-      } catch (error) {
-        utils.printError(error);
+    .option('--sort-by <value>', 'Sort results (综合|最新|最多点赞|最多评论|最多收藏)')
+    .option('--note-type <value>', 'Filter note type (不限|视频|图文)')
+    .option('--publish-time <value>', 'Filter publication time (不限|一天内|一周内|半年内)')
+    .action(
+      async (opts: {
+        keyword: string;
+        browserPath?: string;
+        sortBy?: SearchFilters['sort_by'];
+        noteType?: SearchFilters['note_type'];
+        publishTime?: SearchFilters['publish_time'];
+      }) => {
+        const feedService = new FeedService(config);
+        try {
+          const result = await feedService.searchFeeds(opts.keyword, opts.browserPath, {
+            sort_by: opts.sortBy,
+            note_type: opts.noteType,
+            publish_time: opts.publishTime,
+          });
+          utils.printSuccess(result);
+        } catch (error) {
+          utils.printError(error);
+        }
       }
-    });
+    );
 
   // User Notes: unified command with subcommands
   const userNoteCommand = program
@@ -329,6 +351,9 @@ async function main(): Promise<void> {
       'Comma-separated media file paths (1-18 images for image posts, exactly 1 video for videos)'
     )
     .option('--tags <tags>', 'Comma-separated tags')
+    .option('--visibility <value>', 'Publish audience (public|private|friends)')
+    .option('--original', 'Declare the note as original')
+    .option('--ai-generated', 'Declare that the note contains AI-generated content')
     .option('-b, --browser-path <path>', 'Custom browser binary path')
     .action(
       async (opts: {
@@ -337,6 +362,9 @@ async function main(): Promise<void> {
         content: string;
         media: string;
         tags?: string;
+        visibility?: PublishVisibility;
+        original?: boolean;
+        aiGenerated?: boolean;
         browserPath?: string;
       }) => {
         const publishService = new PublishService(config);
@@ -356,7 +384,9 @@ async function main(): Promise<void> {
             opts.content,
             mediaPaths,
             opts.tags,
-            opts.browserPath
+            opts.browserPath,
+            opts.visibility,
+            { original: opts.original, aiGenerated: opts.aiGenerated }
           );
           utils.printSuccess(result);
         } catch (error) {
@@ -378,11 +408,15 @@ async function main(): Promise<void> {
           const httpServer = new XHSHTTPMCPServer(port, {
             host: opts.host,
             authToken: process.env.XHS_MCP_AUTH_TOKEN,
-            allowedOrigins: process.env.XHS_MCP_ALLOWED_ORIGINS?.split(',').map((origin) => origin.trim()).filter(Boolean),
+            allowedOrigins: process.env.XHS_MCP_ALLOWED_ORIGINS?.split(',')
+              .map((origin) => origin.trim())
+              .filter(Boolean),
           });
           await httpServer.start();
           const address = httpServer.address;
-          console.log(`XHS MCP HTTP Server listening on ${opts.host}:${address && typeof address !== 'string' ? address.port : port}`);
+          console.log(
+            `XHS MCP HTTP Server listening on ${opts.host}:${address && typeof address !== 'string' ? address.port : port}`
+          );
           const stop = async (): Promise<void> => {
             try {
               await httpServer.stop();

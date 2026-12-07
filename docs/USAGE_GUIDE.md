@@ -86,6 +86,16 @@ npx xhs-mcp publish \
   --tags "视频,分享"
 ```
 
+### 可见范围与话题
+
+图文和视频都支持 `--visibility public|private|friends`。在 MCP 的 `xhs_publish_content` 中使用同名字段 `visibility`。`private` 仅自己可见，`friends` 仅互关好友可见。省略时沿用编辑器的可见范围。显式设置未生效时，发布会中止。
+
+`--tags` 或 MCP 的 `tags` 接收逗号分隔的话题名。找到同名候选时会验证实际插入的话题。没有同名候选时，保留为正文中的普通 `#话题` 文本。
+
+### 发布声明
+
+图文和视频均可用 `--original` 声明原创，或用 `--ai-generated` 标注笔记含 AI 合成内容。MCP 的 `xhs_publish_content` 对应字段是 `is_original` 和 `is_ai_generated`。仅在参数为 `true` 时设置声明。发布前会核对已请求的声明，无法确认时会中止。
+
 ### 支持的格式
 
 #### 图片格式
@@ -118,6 +128,14 @@ npx xhs-mcp feeds
 npx xhs-mcp search -k "美食"
 ```
 
+可选筛选包括排序、笔记类型和发布时间。CLI 示例
+
+```bash
+xhs-mcp search -k "城市散步" --sort-by 最新 --note-type 视频 --publish-time 一周内
+```
+
+MCP 的 `xhs_search_note` 使用 `filters` 对象，例如 `{"sort_by":"最新","note_type":"视频","publish_time":"一周内"}`。省略筛选时使用平台默认值。
+
 ### 当前用户笔记
 
 使用返回的 `nextCursor` 继续翻页。到达末页时 `hasMore` 为 `false`。`total` 优先采用列表显示的总数，若页面没有提供，则表示已读取范围内的去重数量。
@@ -128,6 +146,10 @@ npx xhs-mcp search -k "美食"
 # 列出当前用户笔记
 npx xhs-mcp usernote list [-l 20] [--cursor <cursor>]
 ```
+
+### 读取笔记评论
+
+在 MCP 的 `xhs_get_note_detail` 传入 `comment_limit`，可读取 1 至 100 条一级评论。结果位于 `detail.comments`，包含 `list`、实际条数 `count`、是否还有更多的 `hasMore` 和停止原因 `stopReason`。`hasMore` 无法判断时返回 `null`。省略参数时保留详情原有响应。
 
 ### 评论笔记
 
