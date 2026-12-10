@@ -1,5 +1,7 @@
 # npm 发布指南
 
+[文档索引](./README.md) · [源码开发](https://github.com/Algovate/xhs-mcp/blob/main/docs/DEVELOPMENT.md)
+
 已发布的 npm 版本号不可重复使用。如果 `package.json` 仍显示一个已发布的版本，请先在源码中选定并提交新版本，再打包发布。仓库当前的 `postversion` 会推送分支和标签。下面的版本命令跳过该脚本，方便单独审核版本提交和发布产物。
 
 ## 检查代码和版本
@@ -25,7 +27,7 @@ git diff -- package.json package-lock.json
 
 ## 打包和验证
 
-`npm pack` 会通过 `prepack` 构建 CLI、验证 MCP 握手并列出工具。把发布包放在临时目录，以便先安装验证再上传同一个文件。
+`npm pack` 会通过 `prepack` 构建 CLI、验证 MCP 握手和工具列表。构建会清空当前工作目录的 `temp_images/` 图片缓存。把发布包放在临时目录，以便先安装验证再上传同一个文件。
 
 ```bash
 release_dir=$(mktemp -d)
@@ -38,7 +40,7 @@ npm install --prefix "$release_dir/verify" --ignore-scripts "$tarball"
 node scripts/verify-package.js "$release_dir/verify/node_modules/xhs-mcp"
 ```
 
-确认清单只包含运行产物、许可和公开文档。安装验证使用 `--ignore-scripts` 跳过安装时的浏览器下载，仅检查 CLI 和 MCP 协议启动。如需验证实际读取功能，可在测试账号下运行 [只读冒烟检查](../tests/README.md)。
+确认清单只包含运行产物、许可和公开文档。安装验证使用 `--ignore-scripts` 跳过安装时的浏览器下载，仅检查 CLI 和 MCP 协议启动。如需验证实际读取功能，可在测试账号下运行 [只读冒烟检查](https://github.com/Algovate/xhs-mcp/blob/main/tests/README.md)。
 
 ## 发布并核对 npm
 
@@ -55,7 +57,10 @@ npm publish "$tarball" --access public --tag latest --registry=https://registry.
 npm view xhs-mcp dist-tags --registry=https://registry.npmjs.org
 npm view "xhs-mcp@$release_version" dist.shasum --registry=https://registry.npmjs.org
 shasum -a 1 "$tarball"
-npx --package="xhs-mcp@$release_version" xhs-mcp --help
+published_check=$(mktemp -d)
+npm install --prefix "$published_check" --ignore-scripts "xhs-mcp@$release_version" \
+  --registry=https://registry.npmjs.org
+node scripts/verify-package.js "$published_check/node_modules/xhs-mcp"
 ```
 
-npm 的 `dist.shasum` 应与打包文件一致。稳定版的 `latest` 应指向本次发布版本。
+npm 的 `dist.shasum` 应与打包文件一致。稳定版的 `latest` 应指向本次发布版本。最后两条命令从 npmjs 安装指定版本到临时目录，并在安装产物上验证 CLI 和 MCP 握手。

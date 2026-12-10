@@ -39,41 +39,21 @@ When adding new tests:
 
 ### Test Template
 
-```javascript
-#!/usr/bin/env node
-/**
- * Test script for [feature name]
- * 
- * Usage:
- *   node tests/integration/[test-name].test.js
- *   npm test
- */
+Save this example as `tests/integration/title-example.test.ts`.
 
-async function testFeature() {
-  console.log('🚀 Testing [feature]...\n');
-  
-  try {
-    // Test setup
-    
-    // Test 1
-    console.log('📥 Test 1: [description]...');
-    // ... test code ...
-    console.log('✅ Passed\n');
-    
-    // Test 2
-    console.log('📥 Test 2: [description]...');
-    // ... test code ...
-    console.log('✅ Passed\n');
-    
-    console.log('🎉 All tests passed!');
-  } catch (error) {
-    console.error('❌ Test failed:', error.message);
-    process.exit(1);
-  }
-}
+```typescript
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { validateTitleWidth } from '../../src/shared/title-validator';
 
-testFeature().catch(console.error);
+test('accepts a short note title', () => {
+  const result = validateTitleWidth('示例');
+  assert.equal(result.valid, true);
+  assert.equal(result.width, 4);
+});
 ```
+
+Run this file with `npx tsx --test tests/integration/title-example.test.ts`, or run `npm test` to include it in the full suite.
 
 ## ⚙️ Test Configuration
 
@@ -90,9 +70,9 @@ npm ci
 npm test
 ```
 
-To check the built CLI and MCP handshake, run `npm pack --dry-run`.
+To check an existing build's CLI and MCP handshake, run `npm run verify:package`. Both `npm run build` and `npm pack --dry-run` rebuild the CLI and clear cached images under `temp_images/` in the working directory.
 
-With a signed-in test account, run `npm run build` and then `node scripts/smoke-readonly.js --keyword "camping"` to check the online read workflows. The script reports tool status and omits account data and tokens. By default, `npm test` uses local fixtures.
+With a signed-in test account and a current build, run `node scripts/smoke-readonly.js --keyword "camping"` to check the online read workflows. The script reports tool status and omits account data and tokens. By default, `npm test` uses local fixtures.
 
 ## 🐛 Troubleshooting
 
@@ -106,6 +86,6 @@ npm install
 
 ## 🔗 Related Documentation
 
-- [Usage Guide](../docs/USAGE_GUIDE.md) - How to use xhs-mcp
+- [Development](../docs/DEVELOPMENT.md) - Source checkout, build, and release workflows
 - [README](../README.md) - Main project documentation
 

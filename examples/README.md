@@ -24,7 +24,7 @@ These images are provided for testing and demonstrating the publishing functiona
 - **geometric**: Geometric patterns for visual variety
 - **wave**: Wave patterns for testing different image types
 
-All images are available in both PNG (raster) and SVG (vector) formats.
+Use the PNG files for publishing. The SVG files are editable source artwork.
 
 ## 🚀 Usage Examples
 
@@ -36,14 +36,14 @@ npx xhs-mcp publish \
   --type image \
   --title "测试发布" \
   --content "这是一个测试内容" \
-  --media-paths "./examples/images/circle.png"
+  --media "./examples/images/circle.png"
 
 # Publish with multiple images
 npx xhs-mcp publish \
   --type image \
   --title "多图测试" \
   --content "发布多张图片" \
-  --media-paths "./examples/images/circle.png,./examples/images/geometric.png,./examples/images/wave.png"
+  --media "./examples/images/circle.png,./examples/images/geometric.png,./examples/images/wave.png"
 ```
 
 ### Publishing with Image URLs
@@ -54,14 +54,14 @@ npx xhs-mcp publish \
   --type image \
   --title "网络图片测试" \
   --content "使用网络图片发布" \
-  --media-paths "https://picsum.photos/800/600"
+  --media "https://picsum.photos/800/600"
 
 # Mix local and remote images
 npx xhs-mcp publish \
   --type image \
   --title "混合图片测试" \
   --content "本地和网络图片混合" \
-  --media-paths "./examples/images/circle.png,https://picsum.photos/800/600"
+  --media "./examples/images/circle.png,https://picsum.photos/800/600"
 ```
 
 ### Using MCP Tools
@@ -87,12 +87,11 @@ npx xhs-mcp publish \
 - These images are meant for **testing and demonstration purposes only**
 - When publishing to production, use your own images
 - Make sure to follow Xiaohongshu's content guidelines
-- Maximum 18 images per post (image posts)
-- Supported formats: JPEG, PNG, GIF, WebP, BMP, SVG
+- Run the commands from the repository root so the local media paths resolve.
 
 ## 🔗 Related Documentation
 
 - [Usage Guide](../docs/USAGE_GUIDE.md) - Complete usage documentation
-- [Publish Guide](../docs/PUBLISH_GUIDE.md) - Publishing guide
+- [MCP Setup](../docs/MCP_GUIDE.md) - Client configuration and tool discovery
 - [README](../README.md) - Main project documentation
 

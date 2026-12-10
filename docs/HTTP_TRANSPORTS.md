@@ -1,5 +1,7 @@
 # HTTP Transports Support
 
+[Documentation index](./README.md) · [MCP client setup](./MCP_GUIDE.md)
+
 XHS MCP Server now supports both SSE (Server-Sent Events) and Streamable HTTP transports, in addition to the traditional stdio transport.
 
 ## Transport Options
