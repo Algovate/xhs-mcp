@@ -11,9 +11,8 @@ XHS MCP Server now supports both SSE (Server-Sent Events) and Streamable HTTP tr
 - **Methods**: GET, POST, DELETE
 - **Features**:
   - Unified endpoint for all operations
-  - Session management with resumability
+  - Stateful sessions
   - On-demand streaming
-  - Stateless server support
 
 ### 2. HTTP + SSE (Legacy)
 
@@ -35,34 +34,16 @@ XHS MCP Server now supports both SSE (Server-Sent Events) and Streamable HTTP tr
 
 ## Usage
 
-### Starting the HTTP Server
+### Starting the Server
 
 ```bash
-# Start HTTP server on default port 3000
-npm run start:http
-
-# Start HTTP server on custom port
-npm run start:http -- --port 8080
-
-# Development mode with HTTP server
-npm run dev:http
-
-# Development mode with custom port
-npm run dev:http -- --port 8080
+npx xhs-mcp mcp --help
+npx xhs-mcp mcp --mode stdio
+npx xhs-mcp mcp --mode http
+npx xhs-mcp mcp --mode http --port 8080
 ```
 
-### Command Line Options
-
-```bash
-# Show help
-node dist/index.js --help
-
-# Start in stdio mode (default)
-node dist/index.js --mode stdio
-
-# Start in HTTP mode
-node dist/index.js --mode http --port 3000
-```
+From a source checkout, use `npm run dev -- mcp --mode http`.
 
 ## API Endpoints
 
@@ -80,7 +61,7 @@ Returns server status and supported transports.
 {
   "status": "healthy",
   "server": "xhs-mcp",
-  "version": "0.2.10",
+  "version": "0.8.16",
   "transports": ["streamable-http", "sse"]
 }
 ```
@@ -91,6 +72,7 @@ Returns server status and supported transports.
 
 ```
 POST /mcp
+Accept: application/json, text/event-stream
 Content-Type: application/json
 
 {
@@ -118,6 +100,7 @@ Mcp-Session-Id: <session-id>
 
 ```
 POST /mcp
+Accept: application/json, text/event-stream
 Content-Type: application/json
 Mcp-Session-Id: <session-id>
 
@@ -132,6 +115,7 @@ Mcp-Session-Id: <session-id>
 
 ```
 GET /mcp
+Accept: text/event-stream
 Mcp-Session-Id: <session-id>
 ```
 
@@ -173,35 +157,15 @@ Content-Type: application/json
 
 ## Testing
 
-A test script is provided to verify the HTTP server functionality:
+Run the transport integration tests from the repository:
 
 ```bash
-# Start the HTTP server in one terminal
-npm run dev:http
-
-# Run tests in another terminal
-node test-http-server.js
+npx tsx --test tests/integration/http-access.test.ts
 ```
 
 ## Configuration
 
-### Environment Variables
-
-- `XHS_ENABLE_LOGGING=true` - Enable detailed logging
-- `PORT` - HTTP server port (default: 3000)
-
-### CORS Configuration
-
-The HTTP server is configured with permissive CORS settings for development:
-
-```javascript
-app.use(cors({
-  origin: '*', // Allow all origins
-  exposedHeaders: ['Mcp-Session-Id']
-}));
-```
-
-For production, you should restrict the `origin` to specific domains.
+Use `--port` to change the default HTTP port of 3000. Set `XHS_ENABLE_LOGGING=true` for detailed logging.
 
 ## HTTP Access
 
@@ -215,15 +179,7 @@ Remote mode is for a single trusted operator. Clients share the configured Xiaoh
 
 ### DNS Rebinding Protection
 
-Both SSE and Streamable HTTP transports support DNS rebinding protection:
-
-```javascript
-const transport = new SSEServerTransport('/messages', res, {
-  allowedHosts: ['localhost', '127.0.0.1'],
-  allowedOrigins: ['http://localhost:3000'],
-  enableDnsRebindingProtection: true
-});
-```
+The loopback listener checks the Host header on MCP routes. Both HTTP transports apply the same Origin rules described in [HTTP Access](#http-access).
 
 ### Session Management
 
@@ -261,7 +217,7 @@ const transport = new SSEServerTransport('/messages', res, {
 Enable detailed logging:
 
 ```bash
-XHS_ENABLE_LOGGING=true npm run dev:http
+XHS_ENABLE_LOGGING=true npx xhs-mcp mcp --mode http
 ```
 
 ### Health Check

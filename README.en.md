@@ -10,9 +10,12 @@ Unified CLI `xhs-mcp` with built-in MCP server subcommand. Automate XiaoHongShu 
 
 ## 📦 NPM
 
+- Runtime: Node.js 20.19 or later
 - Package: `xhs-mcp`
 - Run CLI: `npx xhs-mcp <subcommand>`
 - Start MCP: `npx xhs-mcp mcp [--mode stdio|http] [--port 3000]`
+
+When upgrading from 0.8.15 or earlier, update both the CLI and MCP server and restart any running MCP instances. Version 0.8.16 reads existing cookies and stores subsequent updates by login session.
 
 ## ✨ Features
 

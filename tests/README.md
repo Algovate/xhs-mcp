@@ -168,26 +168,20 @@ testFeature().catch(console.error);
 
 Tests rely on:
 
-- **Built artifacts**: Tests run against `dist/` directory
+- **Chromium**: Install the Puppeteer browser with `npx puppeteer browsers install chrome` before running browser integration tests.
 - **Dependencies**: All dependencies from `package.json`
 - **Environment**: Node.js runtime
 
-Make sure to build the project before running tests:
+Install dependencies before running the tests:
 
 ```bash
-npm run build
+npm ci
 npm test
 ```
 
+To check the built CLI and MCP handshake, run `npm pack --dry-run`.
+
 ## 🐛 Troubleshooting
-
-### Test Fails with Module Not Found
-
-Make sure to build the project first:
-
-```bash
-npm run build
-```
 
 ### Image Download Test Fails
 
@@ -208,6 +202,5 @@ npm install
 ## 🔗 Related Documentation
 
 - [Usage Guide](../docs/USAGE_GUIDE.md) - How to use xhs-mcp
-- [Project Structure](../docs/PROJECT_STRUCTURE.md) - Code organization
 - [README](../README.md) - Main project documentation
 

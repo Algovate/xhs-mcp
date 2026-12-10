@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -8,6 +9,7 @@ import puppeteer, { type Browser, type Page } from 'puppeteer';
 import { AuthService } from '../../src/core/auth/auth.service';
 import { BrowserManager } from '../../src/core/browser/browser.manager';
 import { getConfig, setConfig } from '../../src/shared/config';
+import { getCookiesFilePath, loadCookies } from '../../src/shared/cookies';
 
 let browser: Browser;
 before(async () => {
@@ -144,19 +146,142 @@ test('saving a browser context preserves both XiaoHongShu hosts and honors logou
       { name: 'unrelated', value: '1', url: 'https://example.com/' }
     );
     await manager.saveCookiesFromPage(page);
-    const { readFile } = await import('node:fs/promises');
+    const activeFile = getCookiesFilePath();
     assert.deepEqual(
-      JSON.parse(await readFile(cookiesFile, 'utf8'))
+      JSON.parse(await readFile(activeFile, 'utf8'))
         .map(({ name }: { name: string }) => name)
         .sort(),
       ['creator', 'explore']
     );
-    assert.equal((await new AuthService(config, manager).logout()).success, true);
+    assert.equal(
+      (await new AuthService(config, new BrowserManager(config)).logout()).success,
+      true
+    );
     await manager.saveCookiesFromPage(page);
-    await assert.rejects(readFile(cookiesFile), { code: 'ENOENT' });
+    await assert.rejects(readFile(activeFile), { code: 'ENOENT' });
+    assert.equal(loadCookies(), null);
+
+    const fresh = await manager.createPage(true, undefined, false);
+    await fresh.setCookie({ name: 'fresh', value: '1', url: 'https://www.xiaohongshu.com/' });
+    await manager.saveCookiesFromPage(fresh);
+    await manager.saveCookiesFromPage(page);
+    assert.deepEqual(
+      loadCookies()?.map(({ name }) => name),
+      ['fresh']
+    );
   } finally {
     await manager.cleanup();
     setConfig(original);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('logout interrupts initial QR navigation', async () => {
+  let startNavigation!: () => void;
+  const navigationStarted = new Promise<void>((resolve) => {
+    startNavigation = resolve;
+  });
+  class HangingNavigation extends BrowserManager {
+    page?: Page;
+
+    override async createPage() {
+      const page = await browser.newPage();
+      this.page = page;
+      await page.setRequestInterception(true);
+      page.on('request', () => startNavigation());
+      return page;
+    }
+  }
+  const original = getConfig();
+  const dir = await mkdtemp(join(tmpdir(), 'xhs-qrcode-cancel-'));
+  const config = {
+    ...original,
+    paths: { ...original.paths, cookiesFile: join(dir, 'cookies.json') },
+  };
+  const fixture = new HangingNavigation(config);
+  try {
+    const service = new AuthService(config, fixture);
+    const pending = assert.rejects(service.getLoginQrcode());
+    await navigationStarted;
+    assert.equal((await service.logout()).success, true);
+    await waitUntil(() => fixture.page?.isClosed() === true);
+    await pending;
+  } finally {
+    await fixture.page?.close().catch(() => {});
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('an independent logout invalidates a cached QR code', async () => {
+  const original = getConfig();
+  const dir = await mkdtemp(join(tmpdir(), 'xhs-qrcode-shared-'));
+  const config = {
+    ...original,
+    paths: { ...original.paths, cookiesFile: join(dir, 'cookies.json') },
+  };
+  const fixture = new Fixture();
+  const service = new AuthService(config, fixture);
+  try {
+    const first = await service.getLoginQrcode();
+    assert.equal((await new AuthService(config).logout()).success, true);
+    const next = await service.getLoginQrcode();
+    assert.equal(first.status, 'pending');
+    assert.equal(next.status, 'pending');
+    assert.equal(fixture.pages.length, 2);
+    await waitUntil(() => fixture.pages[0].isClosed());
+  } finally {
+    await service.logout();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('an independent logout invalidates a QR screenshot in flight', async () => {
+  let startScreenshot!: () => void;
+  let releaseScreenshot!: () => void;
+  const screenshotStarted = new Promise<void>((resolve) => {
+    startScreenshot = resolve;
+  });
+  const released = new Promise<void>((resolve) => {
+    releaseScreenshot = resolve;
+  });
+  class PausedScreenshot extends Fixture {
+    override async createPage() {
+      const page = await super.createPage();
+      const find = page.$.bind(page);
+      page.$ = async (selector) => {
+        const handle = await find(selector);
+        if (handle && String(selector).includes('qrcode-img')) {
+          const capture = handle.screenshot.bind(handle);
+          handle.screenshot = async (...args) => {
+            startScreenshot();
+            await released;
+            return capture(...args);
+          };
+        }
+        return handle;
+      };
+      return page;
+    }
+  }
+
+  const original = getConfig();
+  const dir = await mkdtemp(join(tmpdir(), 'xhs-qrcode-screenshot-'));
+  const config = {
+    ...original,
+    paths: { ...original.paths, cookiesFile: join(dir, 'cookies.json') },
+  };
+  const fixture = new PausedScreenshot();
+  try {
+    const service = new AuthService(config, fixture);
+    const pending = assert.rejects(service.getLoginQrcode(), /Request a new QR code/i);
+    await screenshotStarted;
+    assert.equal((await new AuthService(config).logout()).success, true);
+    releaseScreenshot();
+    await pending;
+    assert.equal(fixture.pages[0].isClosed(), true);
+  } finally {
+    releaseScreenshot();
+    await fixture.pages[0]?.close().catch(() => {});
     await rm(dir, { recursive: true, force: true });
   }
 });

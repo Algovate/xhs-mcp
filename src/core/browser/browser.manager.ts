@@ -6,7 +6,7 @@ import puppeteer, { Browser, Page } from 'puppeteer';
 import { Config, Cookie } from '../../shared/types';
 import { BrowserLaunchError, BrowserNavigationError, XHSError } from '../../shared/errors';
 import { getConfig } from '../../shared/config';
-import { loadCookies, saveCookies } from '../../shared/cookies';
+import { getCookieSession, loadCookies, saveCookies } from '../../shared/cookies';
 import { logger } from '../../shared/logger';
 import { sleep } from '../../shared/utils';
 import { BrowserPoolService, BrowserPoolOptions } from './browser-pool.service';
@@ -19,8 +19,7 @@ export class BrowserManager {
   private poolOptions?: BrowserPoolOptions;
   private trackedPages: Set<Page> = new Set();
   private maxTrackedPages: number = 10;
-  private cookieGeneration = 0;
-  private readonly pageCookieGenerations = new WeakMap<Page, number>();
+  private readonly pageCookieSessions = new WeakMap<Page, string>();
 
   constructor(config?: Config, usePool: boolean = false, poolOptions?: BrowserPoolOptions) {
     this.config = config || getConfig();
@@ -37,18 +36,21 @@ export class BrowserManager {
     executablePath?: string,
     shouldLoadCookies: boolean = true
   ): Promise<Page> {
-    const generation = this.cookieGeneration;
     try {
+      const session = getCookieSession(this.config.paths.cookiesFile);
       const pool = this.usePool ? this.browserPool : null;
       const page = pool
         ? await this.openPooledPage(pool)
-        : await this.openIsolatedPage(headless ?? this.config.browser.headlessDefault, executablePath);
+        : await this.openIsolatedPage(
+            headless ?? this.config.browser.headlessDefault,
+            executablePath
+          );
 
-      this.pageCookieGenerations.set(page, generation);
+      this.pageCookieSessions.set(page, session);
       page.setDefaultTimeout(this.config.browser.defaultTimeout);
       page.setDefaultNavigationTimeout(this.config.browser.navigationTimeout);
       if (shouldLoadCookies) {
-        await this.loadCookiesIntoPage(page);
+        await this.loadCookiesIntoPage(page, session);
       }
       return page;
     } catch (error) {
@@ -77,12 +79,17 @@ export class BrowserManager {
     try {
       const page = await context.newPage();
       if (this.trackedPages.size >= this.maxTrackedPages) {
-        throw new XHSError('Too many browser pages are open. Retry when another operation completes.', 'BrowserBusy');
+        throw new XHSError(
+          'Too many browser pages are open. Retry when another operation completes.',
+          'BrowserBusy'
+        );
       }
       this.trackedPages.add(page);
       page.once('close', () => {
         this.trackedPages.delete(page);
-        void context.close().catch((error) => logger.warn('Could not close browser context:', error));
+        void context
+          .close()
+          .catch((error) => logger.warn('Could not close browser context:', error));
       });
       return page;
     } catch (error) {
@@ -93,9 +100,10 @@ export class BrowserManager {
 
   private async openPooledPage(pool: BrowserPoolService): Promise<Page> {
     const lease = await pool.acquireBrowser();
-    const release = () => pool.releaseBrowser(lease).catch((error) => {
-      logger.warn('Could not release pooled browser:', error);
-    });
+    const release = () =>
+      pool.releaseBrowser(lease).catch((error) => {
+        logger.warn('Could not release pooled browser:', error);
+      });
     try {
       const page = await lease.context.newPage();
       page.once('close', release);
@@ -141,9 +149,9 @@ export class BrowserManager {
     }
   }
 
-  private async loadCookiesIntoPage(page: Page): Promise<boolean> {
+  private async loadCookiesIntoPage(page: Page, session: string): Promise<boolean> {
     try {
-      const cookies = loadCookies();
+      const cookies = loadCookies(this.config.paths.cookiesFile, session);
 
       if (!cookies) {
         return false;
@@ -169,21 +177,17 @@ export class BrowserManager {
     }
   }
 
-  invalidateCookieWrites(): void {
-    this.cookieGeneration++;
-  }
-
   async saveCookiesFromPage(page: Page, shouldSave = () => true): Promise<void> {
     try {
-      const canSave = () => {
-        const generation = this.pageCookieGenerations.get(page);
-        return (generation === undefined || generation === this.cookieGeneration) && shouldSave();
-      };
-      if (!canSave()) return;
+      const path = this.config.paths.cookiesFile;
+      const cookieSession = this.pageCookieSessions.get(page);
+      if (!cookieSession || cookieSession !== getCookieSession(path) || !shouldSave()) return;
       const session = await page.createCDPSession();
-      const { cookies } = await session.send('Storage.getCookies', {
-        browserContextId: page.browserContext().id,
-      }).finally(() => session.detach().catch(() => {}));
+      const { cookies } = await session
+        .send('Storage.getCookies', {
+          browserContextId: page.browserContext().id,
+        })
+        .finally(() => session.detach().catch(() => {}));
 
       // Convert Puppeteer cookie format to app format
       const appCookies: Cookie[] = cookies
@@ -199,7 +203,7 @@ export class BrowserManager {
           sameSite,
         }));
 
-      if (canSave()) saveCookies(appCookies);
+      if (shouldSave()) saveCookies(appCookies, path, cookieSession);
     } catch (error) {
       logger.error(`Failed to save cookies: ${error}`);
       throw this.handlePuppeteerError(error as Error, 'save_cookies');
@@ -284,10 +288,12 @@ export class BrowserManager {
 
     const browsers = Array.from(this.browsers.values());
     this.browsers.clear();
-    await Promise.allSettled(browsers.map(async (opening) => {
-      const browser = await opening;
-      await browser.close();
-    }));
+    await Promise.allSettled(
+      browsers.map(async (opening) => {
+        const browser = await opening;
+        await browser.close();
+      })
+    );
   }
 
   /**

@@ -15,7 +15,7 @@ const __dirname = dirname(__filename);
 
 const config = {
   // Target Node.js environment
-  target: 'node18',
+  target: 'node20',
 
   // Entry point - only CLI
   entry: {
@@ -113,7 +113,7 @@ const config = {
           options: {
             presets: [
               ['@babel/preset-env', {
-                targets: { node: '18' },
+                targets: { node: '20' },
                 modules: 'commonjs',
               }],
             ],

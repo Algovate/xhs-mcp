@@ -112,7 +112,7 @@ HTML 报告包含：
 
 ### 环境要求
 
-- Node.js >= 18.0.0
+- Node.js >= 20.19.0
 - Chrome 或 Chromium 浏览器
 - 稳定的网络连接
 

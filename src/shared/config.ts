@@ -11,9 +11,8 @@ import {
   XHSConfig,
 } from './types';
 import { homedir } from 'os';
-import { join, dirname } from 'path';
-import { readFileSync } from 'fs';
-import { fileURLToPath } from 'url';
+import { join } from 'path';
+import packageInfo from '../../package.json';
 
 export class ConfigManager {
   private static instance: ConfigManager;
@@ -42,23 +41,6 @@ export class ConfigManager {
     const appDataDir = join(homedir(), '.xhs-mcp');
     const cookiesFile = join(appDataDir, 'cookies.json');
 
-    // Resolve package version from package.json (fallback to env or default)
-    function resolvePackageVersion(): string {
-      try {
-        const hereFilePath = fileURLToPath(import.meta.url);
-        const hereDir = dirname(hereFilePath);
-        // From src/lib/shared/config.ts → dist/lib/shared/config.js at runtime
-        // package.json resides at project root relative to compiled file: ../../../package.json
-        const pkgPath = join(hereDir, '../../../package.json');
-        const pkgRaw = readFileSync(pkgPath, 'utf-8');
-        const pkg = JSON.parse(pkgRaw) as { version?: string };
-        if (pkg?.version && typeof pkg.version === 'string') return pkg.version;
-      } catch {
-        // ignore and fallback
-      }
-      return process.env.XHS_VERSION ?? '0.1.0';
-    }
-
     const headlessEnv = process.env.XHS_HEADLESS;
     const browserConfig: BrowserConfig = {
       defaultTimeout: parseInt(process.env.XHS_BROWSER_TIMEOUT ?? '30000'),
@@ -71,7 +53,7 @@ export class ConfigManager {
 
     const serverConfig: ServerConfig = {
       name: process.env.XHS_SERVER_NAME ?? 'xhs-mcp',
-      version: resolvePackageVersion(),
+      version: packageInfo.version,
       description: 'XiaoHongShu MCP Server - TypeScript Version',
       defaultHost: process.env.XHS_HOST ?? '127.0.0.1',
       defaultPort: parseInt(process.env.XHS_PORT ?? '8000'),

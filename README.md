@@ -10,9 +10,12 @@
 
 ## 📦 NPM 信息
 
+- 运行环境：Node.js 20.19 或更高版本
 - 包名: `xhs-mcp`
 - 运行 CLI（推荐）: `npx xhs-mcp <subcommand>`
 - 启动 MCP：`npx xhs-mcp mcp [--mode stdio|http] [--port 3000]`
+
+从 0.8.15 或更早版本升级时，请同时更新 CLI 和 MCP 服务器，并重启正在运行的 MCP 服务器。0.8.16 会读取已有 Cookie，并按登录会话保存后续更新。
 
 ## ✨ 功能
 

@@ -3,25 +3,23 @@
  */
 
 import { Config, LoginResult, StatusResult } from '../../shared/types';
-import {
-  LoginTimeoutError,
-  LoginFailedError,
-  XHSError,
-} from '../../shared/errors';
+import { LoginTimeoutError, LoginFailedError, XHSError } from '../../shared/errors';
 import { BaseService } from '../../shared/base.service';
 import { BrowserManager } from '../browser/browser.manager';
-import { deleteCookiesFile } from '../../shared/cookies';
+import { deleteCookiesFile, getCookieSession } from '../../shared/cookies';
 import { isLoggedIn, getLoginStatusWithProfile } from '../../shared/xhs.utils';
 import { logger } from '../../shared/logger';
 import { sleep } from '../../shared/utils';
 import { Page } from 'puppeteer';
 
-type LoginQrcode =
-  | { status: 'logged_in' }
-  | { status: 'pending'; png: string; expiresAt: string };
+type LoginQrcode = { status: 'logged_in' } | { status: 'pending'; png: string; expiresAt: string };
 
 export class AuthService extends BaseService {
-  private qrcodeSession?: { controller: AbortController; ready: Promise<LoginQrcode> };
+  private qrcodeSession?: {
+    controller: AbortController;
+    ready: Promise<LoginQrcode>;
+    cookieSession: string;
+  };
   constructor(config: Config, browserManager?: BrowserManager) {
     super(config, browserManager);
   }
@@ -36,9 +34,7 @@ export class AuthService extends BaseService {
         const currentUserLink = userLinks.find((link) => {
           const text = link.textContent?.trim();
           return (
-            text === '我' ||
-            (text && text.includes('profile')) ||
-            (text && text.includes('用户'))
+            text === '我' || (text && text.includes('profile')) || (text && text.includes('用户'))
           );
         });
         return currentUserLink ? (currentUserLink as HTMLAnchorElement).href : null;
@@ -154,47 +150,73 @@ export class AuthService extends BaseService {
   }
 
   getLoginQrcode(browserPath?: string, lifetime = 240_000): Promise<LoginQrcode> {
-    if (this.qrcodeSession) return this.qrcodeSession.ready;
+    const cookieSession = getCookieSession(this.config.paths.cookiesFile);
+    if (this.qrcodeSession?.cookieSession === cookieSession) return this.qrcodeSession.ready;
+    this.cancelQrcodeSession();
 
     const controller = new AbortController();
-    const ready = this.prepareLoginQrcode(browserPath, lifetime, controller);
-    this.qrcodeSession = { controller, ready };
+    const ready = this.prepareLoginQrcode(browserPath, lifetime, controller, cookieSession);
+    this.qrcodeSession = { controller, ready, cookieSession };
     return ready;
   }
 
   private async prepareLoginQrcode(
     browserPath: string | undefined,
     lifetime: number,
-    controller: AbortController
+    controller: AbortController,
+    cookieSession: string
   ): Promise<LoginQrcode> {
     let page: Page | undefined;
     let waitingForScan = false;
+    let closing: Promise<void> | undefined;
+    const close = () => (closing ??= this.closeQrcodeSession(controller, page));
+    const assertCurrent = () => {
+      controller.signal.throwIfAborted();
+      if (cookieSession !== getCookieSession(this.config.paths.cookiesFile)) {
+        throw new LoginFailedError('The login session ended. Request a new QR code.');
+      }
+    };
     try {
       page = await this.getBrowserManager().createPage(true, browserPath, true);
-      controller.signal.throwIfAborted();
-      await this.getBrowserManager().navigateWithRetry(page, this.config.xhs.exploreUrl, 'domcontentloaded');
-      controller.signal.throwIfAborted();
+      assertCurrent();
+      controller.signal.addEventListener('abort', close, { once: true });
+      await this.getBrowserManager().navigateWithRetry(
+        page,
+        this.config.xhs.exploreUrl,
+        'domcontentloaded'
+      );
+      assertCurrent();
 
       const loginSelector = this.config.xhs.loginOkSelector;
       const qrSelector = '.login-container img.qrcode-img, .login-container .qrcode-img img';
-      const ready = await page.waitForFunction((login, qr) => {
-        if (document.querySelector(login)) return true;
-        const image = document.querySelector<HTMLImageElement>(qr);
-        return !!image && image.complete && image.naturalWidth > 0;
-      }, { timeout: this.config.browser.defaultTimeout, signal: controller.signal }, loginSelector, qrSelector);
+      const ready = await page.waitForFunction(
+        (login, qr) => {
+          if (document.querySelector(login)) return true;
+          const image = document.querySelector<HTMLImageElement>(qr);
+          return !!image && image.complete && image.naturalWidth > 0;
+        },
+        { timeout: this.config.browser.defaultTimeout, signal: controller.signal },
+        loginSelector,
+        qrSelector
+      );
       await ready.dispose();
-      if (await isLoggedIn(page)) return { status: 'logged_in' };
+      const loggedIn = await isLoggedIn(page);
+      assertCurrent();
+      if (loggedIn) return { status: 'logged_in' };
 
       const image = await page.$(qrSelector);
       if (!image) throw new LoginFailedError('The login QR code is unavailable');
       const png = await image.screenshot({ type: 'png', encoding: 'base64' });
-      controller.signal.throwIfAborted();
+      assertCurrent();
       const expiresAt = new Date(Date.now() + lifetime).toISOString();
       waitingForScan = true;
-      void this.waitForQrcodeScan(page, loginSelector, lifetime, controller);
+      void this.waitForQrcodeScan(page, loginSelector, lifetime, controller, close);
       return { status: 'pending', expiresAt, png };
     } finally {
-      if (!waitingForScan) await this.closeQrcodeSession(controller, page);
+      if (!waitingForScan) {
+        controller.signal.removeEventListener('abort', close);
+        await close();
+      }
     }
   }
 
@@ -202,19 +224,25 @@ export class AuthService extends BaseService {
     page: Page,
     loginSelector: string,
     lifetime: number,
-    controller: AbortController
+    controller: AbortController,
+    close: () => Promise<void>
   ): Promise<void> {
     try {
       await page.waitForSelector(loginSelector, { timeout: lifetime, signal: controller.signal });
-      await this.getBrowserManager().saveCookiesFromPage(page, () =>
-        this.qrcodeSession?.controller === controller && !controller.signal.aborted
+      await this.getBrowserManager().saveCookiesFromPage(
+        page,
+        () => this.qrcodeSession?.controller === controller && !controller.signal.aborted
       );
     } catch (error) {
-      if (!controller.signal.aborted && !(error instanceof Error && error.name === 'TimeoutError')) {
+      if (
+        !controller.signal.aborted &&
+        !(error instanceof Error && error.name === 'TimeoutError')
+      ) {
         logger.warn('QR login session failed:', error);
       }
     } finally {
-      await this.closeQrcodeSession(controller, page);
+      controller.signal.removeEventListener('abort', close);
+      await close();
     }
   }
 
@@ -233,9 +261,8 @@ export class AuthService extends BaseService {
 
   async logout(): Promise<LoginResult> {
     this.cancelQrcodeSession();
-    this.getBrowserManager().invalidateCookieWrites();
     try {
-      const success = deleteCookiesFile();
+      const success = deleteCookiesFile(this.config.paths.cookiesFile);
 
       if (success) {
         return {

@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { after, before, test } from 'node:test';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
 import { PublishBaseService } from '../../src/core/publishing/publish-base.service';
+import { submitPublishForm } from '../../src/core/publishing/publish-submission';
 import { getConfig } from '../../src/shared/config';
 import { ToolHandlers } from '../../src/server/handlers/tool.handlers';
 
@@ -37,6 +38,7 @@ for (const [label, effect, expected] of [
   ],
   ['confirmed without ID', "receipt('发布成功')", null],
   ['delayed receipt', "setTimeout(() => receipt('发布成功'), 220)", null],
+  ['receipt in the final polling interval', "setTimeout(() => receipt('发布成功'), 450)", null],
   [
     'transient receipt between polls',
     "setTimeout(() => { receipt('发布成功'); setTimeout(() => document.querySelector('.toast-message').remove(), 20); }, 35)",
@@ -110,6 +112,39 @@ test('submits once through an enabled custom publish widget', async () => {
     `);
     assert.equal(await new Publisher(getConfig()).publish(page), null);
     assert.equal(await page.evaluate(() => Reflect.get(window, 'submissions')), 1);
+  } finally {
+    await page.close();
+  }
+});
+
+test('ignores stale receipts inserted by pending preflight checks', async () => {
+  const page = await browser.newPage();
+  try {
+    await page.goto(origin + '/publish/publish');
+    await page.setContent('<button>发布</button>');
+    await assert.rejects(
+      submitPublishForm(page, 300, async () => {
+        await page.evaluate(() => {
+          document.body.insertAdjacentHTML('beforeend', '<div role="status">发布成功</div>');
+        });
+      }),
+      { errorCode: 'PublishUnconfirmedError' }
+    );
+  } finally {
+    await page.close();
+  }
+});
+
+test('retains the actual receipt through immediate full navigation', async () => {
+  const page = await browser.newPage();
+  try {
+    await page.goto(origin + '/publish/publish');
+    await page.setContent(`
+      <button onclick="document.body.insertAdjacentHTML('beforeend', '<div role=status data-note-id=abcdef123456789012345678>发布成功</div>'); location.assign('/completed')">发布</button>
+    `);
+    const [noteId] = await Promise.all([submitPublishForm(page, 500), page.waitForNavigation()]);
+    assert.equal(noteId, 'abcdef123456789012345678');
+    assert.equal(new URL(page.url()).pathname, '/completed');
   } finally {
     await page.close();
   }

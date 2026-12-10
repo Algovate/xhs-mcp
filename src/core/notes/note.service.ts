@@ -10,7 +10,7 @@ import { logger } from '../../shared/logger';
 import { NoteParsingError } from '../../shared/errors';
 import { navigateToCreatorCenter, verifyCreatorAuth } from '../../shared/creator-center';
 import { DeleteService, DeleteResult } from '../deleting/delete.service';
-import { Page } from 'puppeteer';
+import type { ElementHandle, Page } from 'puppeteer';
 
 export interface UserNote {
   readonly id: string;
@@ -57,13 +57,17 @@ interface NoteExtractionData {
  * CSS selectors for note extraction from Creator Center
  */
 const NOTE_CURRENT_PAGE_SELECTOR = [
-  '[class*="pagination"] [aria-current="page"]', '[class*="pagination"] .page-item.active',
+  '[class*="pagination"] [aria-current="page"]',
+  '[class*="pagination"] .page-item.active',
   '[class*="pagination"] .number.is-active',
 ].join(', ');
 
 const NOTE_NEXT_PAGE_SELECTOR = [
-  'button[aria-label="下一页"]', 'button[aria-label="Next page"]', 'button.btn-next',
-  '.pagination .next', '[class*="pagination"] [class*="page-next"]',
+  'button[aria-label="下一页"]',
+  'button[aria-label="Next page"]',
+  'button.btn-next',
+  '.pagination .next',
+  '[class*="pagination"] [class*="page-next"]',
 ].join(', ');
 
 const NOTE_SELECTORS = {
@@ -77,6 +81,52 @@ const NOTE_SELECTORS = {
     '[class*="private"], [class*="visibility"], [class*="lock"], [class*="eye"], [class*="public"], [class*="friends"], [class*="status"]',
   PUBLISH_TIME: '[class*="time"], [class*="date"], [class*="publish-time"]',
 } as const;
+
+function isNotesPageReady(
+  context: {
+    transitionKey: string;
+    selector: string;
+    pageSelector: string;
+    previousIds: string[];
+    previousPage?: string;
+  },
+  allowUnchangedCards: boolean
+): boolean {
+  if (document.querySelector('[class*="pagination"][aria-busy="true"]')) return false;
+  const elements = Array.from(document.querySelectorAll(context.selector));
+  const cards = elements.flatMap((element) => {
+    try {
+      const marker = element.getAttribute('data-impression');
+      const id = marker && JSON.parse(marker)?.noteTarget?.value?.noteId;
+      return typeof id === 'string' && id ? [{ id, element }] : [];
+    } catch {
+      return [];
+    }
+  });
+  if (cards.length === 0) return false;
+
+  const state = Reflect.get(window, context.transitionKey) as
+    | { cards: Element[]; sawBusy: boolean }
+    | undefined;
+  // A full navigation starts a new document without the previous card snapshot.
+  if (!state) return true;
+  const { previousIds, previousPage } = context;
+  if (cards.some(({ id }) => !previousIds.includes(id))) return true;
+  if (cards.length !== elements.length) return false;
+  if (
+    cards.length === previousIds.length &&
+    cards.some(({ id }, index) => id !== previousIds[index])
+  )
+    return true;
+
+  const currentPage = document.querySelector(context.pageSelector)?.textContent?.trim();
+  if (!previousPage || !currentPage || previousPage === currentPage) return false;
+  if (state.sawBusy || cards.every(({ element }) => !state.cards.includes(element))) return true;
+
+  // Some pages reuse unchanged cards or remove only part of the previous list.
+  // Give the site the full loading window before trusting the new page indicator in that case.
+  return allowUnchangedCards;
+}
 
 export class NoteService extends BaseService {
   private deleteService: DeleteService;
@@ -257,7 +307,6 @@ export class NoteService extends BaseService {
               }
             });
 
-
             // Extract stats - look for numbers in the element
             const allText = element.textContent || '';
             const numbers = allText.match(/\d+/g) || [];
@@ -369,13 +418,16 @@ export class NoteService extends BaseService {
     const visited = new Set<string>();
     const notes: NoteExtractionData[] = [];
     let pastCursor = !cursor;
-    const total = await page.$eval('[class*="pagination"][data-total]', (element) =>
-      Number(element.getAttribute('data-total'))
-    ).catch(() => undefined);
+    const total = await page
+      .$eval('[class*="pagination"][data-total]', (element) =>
+        Number(element.getAttribute('data-total'))
+      )
+      .catch(() => undefined);
 
     while (notes.length <= limit) {
       const current = await this.extractNotesFromCreatorCenter(page);
-      const activePage = await page.$eval(NOTE_CURRENT_PAGE_SELECTOR, (element) => element.textContent?.trim())
+      const activePage = await page
+        .$eval(NOTE_CURRENT_PAGE_SELECTOR, (element) => element.textContent?.trim())
         .catch(() => undefined);
       const fingerprint = JSON.stringify([activePage, current.map(({ id }) => id)]);
       if (visited.has(fingerprint)) break;
@@ -391,33 +443,109 @@ export class NoteService extends BaseService {
 
       const next = await page.$(NOTE_NEXT_PAGE_SELECTOR);
       if (!next) break;
-      const enabled = await next.evaluate((element) =>
-        !element.matches(':disabled, [disabled], [aria-disabled="true"], .disabled, .is-disabled') &&
-        element.getClientRects().length > 0
+      const enabled = await next.evaluate(
+        (element) =>
+          !element.matches(
+            ':disabled, [disabled], [aria-disabled="true"], .disabled, .is-disabled'
+          ) && element.getClientRects().length > 0
       );
-      if (!enabled) break;
+      if (!enabled) {
+        await next.dispose();
+        break;
+      }
 
-      const noteMarkers = await page.$$eval(NOTE_SELECTORS.NOTE_ELEMENTS, (elements) =>
-        JSON.stringify(elements.map((element) => element.getAttribute('data-impression')))
-      );
-      await next.click();
-      const updated = await page.waitForFunction((selector, previous, pageSelector, previousPage) => {
-        if (document.querySelector('[class*="pagination"][aria-busy="true"]')) return false;
-        const markers = Array.from(document.querySelectorAll(selector), (element) =>
-          element.getAttribute('data-impression'));
-        const currentPage = document.querySelector(pageSelector)?.textContent?.trim();
-        return markers.length > 0 && (JSON.stringify(markers) !== previous ||
-          (previousPage && currentPage && previousPage !== currentPage));
-      }, { timeout: this.config.browser.defaultTimeout }, NOTE_SELECTORS.NOTE_ELEMENTS, noteMarkers,
-      NOTE_CURRENT_PAGE_SELECTOR, activePage);
-      await updated.dispose();
+      try {
+        await this.advanceNotesPage(
+          page,
+          next,
+          current.map(({ id }) => id),
+          activePage
+        );
+      } finally {
+        await next.dispose();
+      }
     }
 
     if (!pastCursor) {
-      throw new NoteParsingError('Note cursor was not found. Restart from the first page.', { cursor });
+      throw new NoteParsingError('Note cursor was not found. Restart from the first page.', {
+        cursor,
+      });
     }
     const knownTotal = typeof total === 'number' && Number.isSafeInteger(total) ? total : 0;
     return { notes, total: Math.max(knownTotal, seen.size) };
+  }
+
+  private async advanceNotesPage(
+    page: Page,
+    next: ElementHandle<Element>,
+    previousIds: string[],
+    previousPage?: string
+  ) {
+    const transitionKey = '__xhsMcpNotePageTransition';
+    await page.evaluate(
+      (selector, key) => {
+        const busySelector = '[class*="pagination"][aria-busy="true"]';
+        const cards = Array.from(document.querySelectorAll(selector));
+        const state = {
+          cards,
+          sawBusy: Boolean(document.querySelector(busySelector)),
+          stop() {
+            observer.disconnect();
+          },
+        };
+        const observer = new MutationObserver((records) => {
+          state.sawBusy ||=
+            Boolean(document.querySelector(busySelector)) ||
+            records.some(
+              (record) =>
+                record.oldValue === 'true' &&
+                record.target instanceof Element &&
+                record.target.matches('[class*="pagination"]')
+            );
+        });
+        observer.observe(document, {
+          subtree: true,
+          attributes: true,
+          attributeOldValue: true,
+          attributeFilter: ['aria-busy'],
+        });
+        Reflect.set(window, key, state);
+      },
+      NOTE_SELECTORS.NOTE_ELEMENTS,
+      transitionKey
+    );
+
+    const context = {
+      transitionKey,
+      selector: NOTE_SELECTORS.NOTE_ELEMENTS,
+      pageSelector: NOTE_CURRENT_PAGE_SELECTOR,
+      previousIds,
+      previousPage,
+    };
+    try {
+      await next.click();
+      const updated = await page.waitForFunction(
+        isNotesPageReady,
+        { timeout: this.config.browser.defaultTimeout },
+        context,
+        false
+      );
+      await updated.dispose();
+    } catch (error) {
+      if (
+        !(error instanceof Error && error.name === 'TimeoutError') ||
+        !(await page.evaluate(isNotesPageReady, context, true))
+      ) {
+        throw error;
+      }
+    } finally {
+      await page
+        .evaluate((key) => {
+          Reflect.get(window, key)?.stop();
+          Reflect.deleteProperty(window, key);
+        }, transitionKey)
+        .catch(() => {});
+    }
   }
 
   /**

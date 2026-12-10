@@ -1,21 +1,21 @@
 {
   "name": "xhs-mcp",
-  "version": "0.8.15",
+  "version": "0.8.16",
   "type": "module",
   "description": "XiaoHongShu CLI and MCP Server",
-  "main": "dist/xhs-mcp.cjs",
-  "types": "dist/xhs-mcp.d.ts",
   "bin": {
     "xhs-mcp": "dist/xhs-mcp.cjs"
   },
   "files": [
     "dist",
     "README.md",
-    "docs"
+    "README.en.md",
+    "docs/HTTP_TRANSPORTS.md",
+    "docs/PUBLISH_GUIDE.md",
+    "docs/USAGE_GUIDE.md"
   ],
   "scripts": {
-    "build": "npm run clean && npm run build:types && npm run build:webpack && chmod +x dist/xhs-mcp.cjs",
-    "build:types": "tsc --emitDeclarationOnly --declaration --outDir dist --project config/tsconfig.json",
+    "build": "npm run clean && npm run typecheck && npm run build:webpack && chmod +x dist/xhs-mcp.cjs",
     "build:webpack": "webpack --mode=production --config config/webpack.config.js",
     "clean": "rm -rf dist temp_images/*",
     "dev": "tsx src/cli/cli.ts",
@@ -25,10 +25,12 @@
     "format:check": "prettier --check src/**/*.ts",
     "test": "node tests/integration/image-downloader.test.js && node tests/integration/title-validation.test.js && tsx --test tests/integration/*.test.ts",
     "validate": "node scripts/cli-validation.js",
-    "prepublishOnly": "npm run build && npm run lint && npm run format:check",
-    "prepack": "npm run build",
+    "prepublishOnly": "npm run lint && npm run format:check",
+    "prepack": "npm run build && npm run verify:package",
     "version": "npm run build",
-    "postversion": "git push && git push --tags"
+    "postversion": "git push && git push --tags",
+    "typecheck": "tsc --noEmit --project config/tsconfig.json",
+    "verify:package": "node scripts/verify-package.js"
   },
   "keywords": [
     "xiaohongshu",
@@ -81,6 +83,6 @@
     "webpack-cli": "^6.0.1"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.19.0"
   }
 }
