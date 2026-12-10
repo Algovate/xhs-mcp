@@ -56,7 +56,7 @@ export class ConfigManager {
       version: packageInfo.version,
       description: 'XiaoHongShu MCP Server - TypeScript Version',
       defaultHost: process.env.XHS_HOST ?? '127.0.0.1',
-      defaultPort: parseInt(process.env.XHS_PORT ?? '8000'),
+      defaultPort: Number(process.env.XHS_PORT ?? '3000'),
       defaultTransport: 'stdio',
     };
 

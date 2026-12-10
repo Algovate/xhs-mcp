@@ -6,7 +6,14 @@ import puppeteer, { Browser, Page } from 'puppeteer';
 import { Config, Cookie } from '../../shared/types';
 import { BrowserLaunchError, BrowserNavigationError, XHSError } from '../../shared/errors';
 import { getConfig } from '../../shared/config';
-import { getCookieSession, loadCookies, saveCookies } from '../../shared/cookies';
+import {
+  getCookieSession,
+  loadCookies,
+  saveCookies,
+  sameCookieScope,
+  scopeForCookies,
+  type CookieScope,
+} from '../../shared/cookies';
 import { logger } from '../../shared/logger';
 import { sleep } from '../../shared/utils';
 import { BrowserPoolService, BrowserPoolOptions } from './browser-pool.service';
@@ -19,6 +26,7 @@ export class BrowserManager {
   private poolOptions?: BrowserPoolOptions;
   private trackedPages: Set<Page> = new Set();
   private maxTrackedPages: number = 10;
+  private readonly pageCookieScopes = new WeakMap<Page, CookieScope>();
   private readonly pageCookieSessions = new WeakMap<Page, string>();
 
   constructor(config?: Config, usePool: boolean = false, poolOptions?: BrowserPoolOptions) {
@@ -149,6 +157,28 @@ export class BrowserManager {
     }
   }
 
+  getPageCookieScope(page: Page): CookieScope | undefined {
+    return this.pageCookieScopes.get(page);
+  }
+
+  async getActivePageCookieScope(page: Page): Promise<CookieScope | undefined> {
+    const loaded = this.getPageCookieScope(page);
+    if (!loaded) return;
+    try {
+      const address = new URL(page.url());
+      if (address.origin !== 'https://www.xiaohongshu.com' && address.href !== 'about:blank')
+        return;
+      const target =
+        address.origin === 'https://www.xiaohongshu.com'
+          ? address.origin + address.pathname
+          : 'https://www.xiaohongshu.com/explore';
+      const active = scopeForCookies(loaded.generation, await page.cookies(target));
+      if (sameCookieScope(loaded, active)) return loaded;
+    } catch {
+      logger.debug('Could not verify the active XiaoHongShu browser session');
+    }
+  }
+
   private async loadCookiesIntoPage(page: Page, session: string): Promise<boolean> {
     try {
       const cookies = loadCookies(this.config.paths.cookiesFile, session);
@@ -170,6 +200,8 @@ export class BrowserManager {
       }));
 
       await page.setCookie(...puppeteerCookies);
+      const scope = scopeForCookies(session, cookies);
+      if (scope) this.pageCookieScopes.set(page, scope);
       return true;
     } catch (error) {
       logger.warn(`Failed to load cookies: ${error}`);

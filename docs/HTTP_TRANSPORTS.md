@@ -165,7 +165,7 @@ npx tsx --test tests/integration/http-access.test.ts
 
 ## Configuration
 
-Use `--port` to change the default HTTP port of 3000. Set `XHS_ENABLE_LOGGING=true` for detailed logging.
+The default HTTP port is 3000. Use `XHS_PORT` or `XHS_HOST` for environment defaults. Explicit `--port` and `--host` take precedence. Set `XHS_ENABLE_LOGGING=true` for detailed logging.
 
 ## HTTP Access
 

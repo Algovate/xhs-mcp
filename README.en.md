@@ -35,12 +35,37 @@ When upgrading from 0.8.15 or earlier, update both the CLI and MCP server and re
 
 - `xhs_auth_login`, `xhs_auth_qrcode`, `xhs_auth_logout`, `xhs_auth_status`
 - `xhs_discover_feeds`, `xhs_search_note`, `xhs_get_note_detail`
+- `xhs_get_self_profile`, `xhs_get_public_profile`, `xhs_get_author_notes` (account and author profiles)
+- `xhs_list_favorites`, `xhs_search_topics` (favorites and topics)
 - `xhs_comment_on_note`
 - `xhs_get_user_notes`, `xhs_delete_note` (user note management)
 - `xhs_publish_content` (unified interface: `type`, `title`, `content`, `media_paths`, `tags`)
   - **Images**: 1-18 image files or URLs
   - **Videos**: exactly 1 video file
   - **Mixed**: Support image URLs and local paths together
+
+Use `status --local` to inspect the saved session and `status` to verify login online. Pass `--note-id` when deleting a specific note.
+
+### Authors, favorites and topics
+
+```bash
+npx xhs-mcp whoami
+npx xhs-mcp user <internal-user-id>
+npx xhs-mcp user-posts <internal-user-id> --limit 10
+npx xhs-mcp favorites --limit 10
+npx xhs-mcp topics "camping" --limit 10
+```
+
+Public posts are limited to the first profile page. Use `usernote list` for your Creator Center notes. The favorites response reports `stopReason` as `limit`, `end` or `stalled`.
+
+### Read a note
+
+After login, read a note by ID from `search` or `feeds`. For a cache miss, use a full note URL or supply its token explicitly. If a comment result is unconfirmed, check the note before retrying.
+
+```bash
+npx xhs-mcp read <note-id> --comment-limit 20
+npx xhs-mcp read '<full-note-url>'
+```
 
 ## 🚀 Quick Start (MCP)
 

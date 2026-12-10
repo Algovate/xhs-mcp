@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { getCookieScope, loadCookies, saveCookies } from '../../src/shared/cookies';
 import { after, before, test } from 'node:test';
-import puppeteer, { type Browser } from 'puppeteer';
+import puppeteer, { type Browser, type Page } from 'puppeteer';
 import { BrowserManager } from '../../src/core/browser/browser.manager';
 import { FeedService } from '../../src/core/feeds/feed.service';
 import { getConfig } from '../../src/shared/config';
@@ -16,20 +20,32 @@ after(async () => {
 class SearchFixture extends BrowserManager {
   constructor(
     private readonly script: string,
-    private readonly reply: object | ((request: Record<string, unknown>) => object) = {}
+    private readonly reply: object | ((request: Record<string, unknown>) => object) = {},
+    private readonly scriptForDetail?: (url: URL) => string,
+    private readonly cookieForDetail?: () => string | undefined
   ) {
     super();
   }
 
+  protected newFixturePage() {
+    return browser.newPage();
+  }
+
   override async createPage() {
-    const page = await browser.newPage();
+    const page = await this.newFixturePage();
     await page.setRequestInterception(true);
     page.on('request', (request) => {
-      const path = new URL(request.url()).pathname;
+      const url = new URL(request.url());
+      const path = url.pathname;
       if (request.isNavigationRequest()) {
+        const cookie = path.startsWith('/explore/') ? this.cookieForDetail?.() : undefined;
         return request.respond({
+          ...(cookie && { headers: { 'set-cookie': cookie } }),
           contentType: 'text/html; charset=utf-8',
-          body: '<script>' + this.script + '</script>',
+          body:
+            '<script>' +
+            (path.startsWith('/explore/') ? this.scriptForDetail?.(url) : this.script) +
+            '</script>',
         });
       }
       if (path === '/api/sns/web/v1/search/notes') {
@@ -383,4 +399,80 @@ test('rejects extra filters when a background request also matches the requested
     result.feeds.map(({ id }) => id),
     ['all-sorted']
   );
+});
+
+test('a new service reads a confirmed search result using the saved session reference', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'xhs-search-read-'));
+  const original = getConfig();
+  const cookiePath = join(directory, 'cookies.json');
+  const config = { ...original, paths: { ...original.paths, cookiesFile: cookiePath } };
+  const cookies = (value: string) => [
+    { name: 'web_session', value, domain: '.xiaohongshu.com', path: '/' },
+  ];
+  const id = '0123456789abcdef01234567';
+  const item = { id, xsec_token: 'search-reference' };
+  const readerTargets: string[] = [];
+  let rotateOnNavigation = false;
+  let rotateBrowserCookie = false;
+  class ScopedSearchFixture extends SearchFixture {
+    private readonly scopes = new WeakMap<Page, ReturnType<typeof getCookieScope>>();
+    protected override async newFixturePage() {
+      const context = await browser.createBrowserContext();
+      const page = await context.newPage();
+      page.once('close', () => void context.close().catch(() => {}));
+      return page;
+    }
+    override async createPage() {
+      const scope = getCookieScope(cookiePath);
+      const page = await super.createPage();
+      await page.setCookie(...(loadCookies(cookiePath) ?? []));
+      this.scopes.set(page, scope);
+      return page;
+    }
+    override getPageCookieScope(page: Page) {
+      return this.scopes.get(page);
+    }
+  }
+  try {
+    saveCookies(cookies('session-one'), cookiePath);
+    const originalDigest = getCookieScope(cookiePath)?.credentialDigest;
+    const browserForSearch = new ScopedSearchFixture(
+      `
+      window.__INITIAL_STATE__ = { search: { state: 'success', feeds: { _value: [${JSON.stringify(item)}] } } };
+      ${request};
+    `,
+      { success: true, code: 0, data: { items: [item] } }
+    );
+    const browserForRead = new ScopedSearchFixture(
+      '',
+      {},
+      (url) => {
+        readerTargets.push(url.searchParams.get('xsec_token') ?? '');
+        if (rotateOnNavigation) saveCookies(cookies('session-two'), cookiePath);
+        return `window.__INITIAL_STATE__ = { note: { noteDetailMap: { "${id}": { note: { id: "${id}" } } } } };`;
+      },
+      () =>
+        rotateBrowserCookie
+          ? 'web_session=browser-replacement; Domain=xiaohongshu.com; Path=/; Secure'
+          : undefined
+    );
+
+    await new FeedService(config, browserForSearch).searchFeeds('test');
+    const reader = new FeedService(config, browserForRead);
+    assert.equal((await reader.readNote({ feedId: id })).feedId, id);
+    assert.deepEqual(readerTargets, ['search-reference']);
+
+    rotateBrowserCookie = true;
+    await assert.rejects(reader.readNote({ feedId: id }), { errorCode: 'NoteReferenceMissing' });
+    assert.equal(getCookieScope(cookiePath)?.credentialDigest, originalDigest);
+
+    rotateBrowserCookie = false;
+    rotateOnNavigation = true;
+    await assert.rejects(reader.readNote({ feedId: id }), { errorCode: 'NoteReferenceMissing' });
+    assert.deepEqual(readerTargets, ['search-reference', 'search-reference', 'search-reference']);
+    await assert.rejects(reader.readNote({ feedId: id }), { errorCode: 'NoteReferenceMissing' });
+    assert.equal(readerTargets.length, 3);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

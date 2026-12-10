@@ -2,7 +2,7 @@
  * Cookie management for XHS MCP Server
  */
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   mkdirSync,
   readdirSync,
@@ -36,12 +36,12 @@ export function getCookieSession(path = getConfig().paths.cookiesFile): string {
   }
 }
 
-function sessionDirectory(path: string, session: string): string {
+export function cookieSessionDirectory(path: string, session: string): string {
   return join(`${path}.sessions`, session);
 }
 
 function sessionCookiePath(path: string, session: string): string {
-  return join(sessionDirectory(path, session), 'cookies.json');
+  return join(cookieSessionDirectory(path, session), 'cookies.json');
 }
 
 function activeCookiePath(path: string, session: string): string {
@@ -65,13 +65,64 @@ export function loadCookies(
     return session === getCookieSession(path) ? (JSON.parse(content) as Cookie[]) : null;
   } catch (error) {
     if (!isMissingFile(error)) {
-      logger.error(`Failed to read cookies from ${path}: ${error}`);
+      logger.error(`Could not read the saved Cookie file at ${path}`);
     }
     return null;
   }
 }
 
-function atomicWrite(path: string, content: string): void {
+export interface CookieScope {
+  generation: string;
+  credentialDigest: string;
+}
+
+export function scopeForCookies(
+  generation: string,
+  cookies: readonly Cookie[] | null
+): CookieScope | undefined {
+  if (!Array.isArray(cookies)) return;
+  const credentials = new Set<string>();
+  for (const cookie of cookies) {
+    if (
+      cookie?.name === 'web_session' &&
+      typeof cookie.value === 'string' &&
+      cookie.value &&
+      /^\.?(?:www\.)?xiaohongshu\.com$/i.test(cookie.domain) &&
+      (cookie.expires === undefined || cookie.expires < 0 || cookie.expires * 1000 > Date.now())
+    ) {
+      credentials.add(cookie.value);
+    }
+  }
+  if (credentials.size !== 1) return;
+  const [credential] = credentials;
+  return {
+    generation,
+    credentialDigest: createHash('sha256').update(credential).digest('hex'),
+  };
+}
+
+export function inspectSavedSession(path: string): 'present' | 'missing' | 'unreadable' {
+  try {
+    const generation = getCookieSession(path);
+    const cookies: unknown = JSON.parse(readFileSync(activeCookiePath(path, generation), 'utf8'));
+    if (!Array.isArray(cookies)) return 'unreadable';
+    if (generation !== getCookieSession(path)) return 'missing';
+    return scopeForCookies(generation, cookies) ? 'present' : 'missing';
+  } catch (error) {
+    return isMissingFile(error) ? 'missing' : 'unreadable';
+  }
+}
+
+export function getCookieScope(path: string): CookieScope | undefined {
+  const generation = getCookieSession(path);
+  return scopeForCookies(generation, loadCookies(path, generation));
+}
+
+export function sameCookieScope(left: CookieScope, right: CookieScope | undefined): boolean {
+  return left.generation === right?.generation && left.credentialDigest === right.credentialDigest;
+}
+
+export function atomicWrite(path: string, content: string): void {
   const staging = `${path}.${randomUUID()}.tmp`;
   try {
     writeFileSync(staging, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
@@ -89,7 +140,7 @@ export function saveCookies(
   if (!cookies?.length || session !== getCookieSession(path)) return;
 
   try {
-    mkdirSync(sessionDirectory(path, session), { recursive: true, mode: 0o700 });
+    mkdirSync(cookieSessionDirectory(path, session), { recursive: true, mode: 0o700 });
     if (session !== getCookieSession(path)) return;
 
     // Each session has its own destination. An in-flight write cannot replace a later session.
@@ -113,7 +164,7 @@ export function deleteCookiesFile(path = getConfig().paths.cookiesFile): boolean
         (session === INITIAL_SESSION || SESSION_ID.test(session)) &&
         session !== getCookieSession(path)
       ) {
-        rmSync(sessionDirectory(path, session), { recursive: true, force: true });
+        rmSync(cookieSessionDirectory(path, session), { recursive: true, force: true });
       }
     }
     return true;

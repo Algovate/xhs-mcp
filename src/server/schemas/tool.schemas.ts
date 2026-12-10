@@ -13,8 +13,17 @@ export interface ToolSchema {
     type: 'object';
     properties: Record<string, any>;
     required?: string[];
+    anyOf?: Array<{ required: string[] }>;
   };
 }
+
+const discoveryBrowserPath = { type: 'string', description: 'Optional custom browser binary path' };
+const discoveryLimit = { type: 'integer', minimum: 1, maximum: 50, default: 20 };
+const internalUserId = {
+  type: 'string',
+  pattern: '^[a-fA-F0-9]{24}$',
+  description: 'Internal XiaoHongShu user ID, not the displayed account number',
+};
 
 export const XHS_TOOL_SCHEMAS: ToolSchema[] = [
   {
@@ -107,11 +116,12 @@ export const XHS_TOOL_SCHEMAS: ToolSchema[] = [
       properties: {
         feed_id: {
           type: 'string',
-          description: 'Feed ID (required)',
+          description: 'Feed ID from search or feeds',
         },
+        note_url: { type: 'string', description: 'Full XiaoHongShu note URL' },
         xsec_token: {
           type: 'string',
-          description: 'Security token for the feed (required)',
+          description: 'Optional if available from the note URL or current session',
         },
         comment_limit: {
           type: 'integer',
@@ -124,7 +134,7 @@ export const XHS_TOOL_SCHEMAS: ToolSchema[] = [
           description: 'Optional custom browser binary path',
         },
       },
-      required: ['feed_id', 'xsec_token'],
+      anyOf: [{ required: ['feed_id'] }, { required: ['note_url'] }],
     },
   },
   {
@@ -135,11 +145,12 @@ export const XHS_TOOL_SCHEMAS: ToolSchema[] = [
       properties: {
         feed_id: {
           type: 'string',
-          description: 'Feed ID (required)',
+          description: 'Feed ID from search or feeds',
         },
+        note_url: { type: 'string', description: 'Full XiaoHongShu note URL' },
         xsec_token: {
           type: 'string',
-          description: 'Security token for the feed (required)',
+          description: 'Optional if available from the note URL or current session',
         },
         note: {
           type: 'string',
@@ -150,7 +161,8 @@ export const XHS_TOOL_SCHEMAS: ToolSchema[] = [
           description: 'Optional custom browser binary path',
         },
       },
-      required: ['feed_id', 'xsec_token', 'note'],
+      required: ['note'],
+      anyOf: [{ required: ['feed_id'] }, { required: ['note_url'] }],
     },
   },
   {
@@ -208,6 +220,56 @@ export const XHS_TOOL_SCHEMAS: ToolSchema[] = [
     },
   },
   {
+    name: 'xhs_get_self_profile',
+    description: 'Read the profile of the current signed-in account.',
+    inputSchema: { type: 'object', properties: { browser_path: discoveryBrowserPath } },
+  },
+  {
+    name: 'xhs_get_public_profile',
+    description: 'Read a public author profile by internal user ID.',
+    inputSchema: {
+      type: 'object',
+      properties: { user_id: internalUserId, browser_path: discoveryBrowserPath },
+      required: ['user_id'],
+    },
+  },
+  {
+    name: 'xhs_get_author_notes',
+    description:
+      'Read up to the requested number of notes from the first page of a public author profile.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        user_id: internalUserId,
+        limit: discoveryLimit,
+        browser_path: discoveryBrowserPath,
+      },
+      required: ['user_id'],
+    },
+  },
+  {
+    name: 'xhs_list_favorites',
+    description:
+      'Read collected notes for the current signed-in account. stopReason distinguishes the limit, end and stalled loading.',
+    inputSchema: {
+      type: 'object',
+      properties: { limit: discoveryLimit, browser_path: discoveryBrowserPath },
+    },
+  },
+  {
+    name: 'xhs_search_topics',
+    description: 'Search for verified topic candidates by keyword.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        keyword: { type: 'string' },
+        limit: discoveryLimit,
+        browser_path: discoveryBrowserPath,
+      },
+      required: ['keyword'],
+    },
+  },
+  {
     name: 'xhs_get_user_notes',
     description: 'Get current user notes list.',
     inputSchema: {
@@ -252,7 +314,7 @@ export const XHS_TOOL_SCHEMAS: ToolSchema[] = [
         },
         last_published: {
           type: 'boolean',
-          description: 'Delete the last published note (optional if note_id is provided)',
+          description: 'Deprecated shortcut. Prefer note_id to identify the target.',
         },
         browser_path: {
           type: 'string',
@@ -279,7 +341,8 @@ export const XHS_RESOURCE_SCHEMAS = [
   {
     uri: 'xhs://status',
     name: 'XHS Server Status',
-    description: 'Current server and authentication status',
+    description:
+      'Current server and saved session status. Use xhs_auth_status for online verification.',
     mimeType: 'application/json',
   },
 ];

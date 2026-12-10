@@ -4,7 +4,7 @@
  * Unified CLI for XiaoHongShu operations
  */
 
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import { XHSError } from '../shared/errors';
 import { getConfig } from '../shared/config';
 import { AuthService } from '../core/auth/auth.service';
@@ -16,6 +16,7 @@ import { FeedService } from '../core/feeds/feed.service';
 import { SEARCH_FILTER_GROUPS, type SearchFilters } from '../core/feeds/search-filters';
 import type { PublishVisibility } from '../core/publishing/publish.types';
 import { PublishService } from '../core/publishing/publish.service';
+import { ProfileService } from '../core/profiles/profile.service';
 import { NoteService } from '../core/notes/note.service';
 
 /**
@@ -152,10 +153,16 @@ async function main(): Promise<void> {
   program
     .command('status')
     .description('Check current XiaoHongShu login status')
-    .action(async () => {
+    .option('--local', 'Inspect the saved session without starting Chromium')
+    .action(async (opts: { local?: boolean }) => {
       const browserPath = undefined;
       const authService = new AuthService(config);
       try {
+        if (opts.local) {
+          const result = authService.checkLocalStatus();
+          utils.writeJson(result, result.success ? 0 : 1);
+          return;
+        }
         const result = await authService.checkStatus(browserPath);
         utils.printSuccess(result);
       } catch (error) {
@@ -265,6 +272,91 @@ async function main(): Promise<void> {
       }
     );
 
+  program
+    .command('read')
+    .description('Read a note by ID or full XiaoHongShu URL')
+    .argument('<note>', 'Note ID or URL')
+    .option('--xsec-token <token>', 'Explicit token for the note')
+    .option('--comment-limit <count>', 'Load up to this many top-level comments')
+    .option('-b, --browser-path <path>', 'Custom browser binary path')
+    .action(
+      async (
+        note: string,
+        opts: { xsecToken?: string; commentLimit?: string; browserPath?: string }
+      ) => {
+        const input = note.includes('://') ? { noteUrl: note } : { feedId: note };
+        try {
+          utils.printSuccess(
+            await new FeedService(config).readNote(
+              { ...input, xsecToken: opts.xsecToken },
+              opts.browserPath,
+              opts.commentLimit === undefined ? undefined : Number(opts.commentLimit)
+            )
+          );
+        } catch (error) {
+          utils.printError(error);
+        }
+      }
+    );
+
+  const profiles = new ProfileService(config);
+  type ListOptions = { limit: string; browserPath?: string };
+  const showReadResult = async (read: () => Promise<unknown>): Promise<void> => {
+    try {
+      utils.printSuccess(await read());
+    } catch (error) {
+      utils.printError(error);
+    }
+  };
+
+  program
+    .command('whoami')
+    .description('Read the profile of the current signed-in account')
+    .option('-b, --browser-path <path>', 'Custom browser binary path')
+    .action((opts: { browserPath?: string }) =>
+      showReadResult(() => profiles.getSelfProfile(opts.browserPath))
+    );
+
+  program
+    .command('user')
+    .description('Read a public author profile')
+    .argument('<user-id>', 'Internal XiaoHongShu user ID')
+    .option('-b, --browser-path <path>', 'Custom browser binary path')
+    .action((userId: string, opts: { browserPath?: string }) =>
+      showReadResult(() => profiles.getProfile(userId, opts.browserPath))
+    );
+
+  program
+    .command('user-posts')
+    .description('Read the first page of a public author’s notes')
+    .argument('<user-id>', 'Internal XiaoHongShu user ID')
+    .option('-l, --limit <count>', 'Maximum number of notes (1–50)', '20')
+    .option('-b, --browser-path <path>', 'Custom browser binary path')
+    .action((userId: string, opts: ListOptions) =>
+      showReadResult(() => profiles.getAuthorNotes(userId, Number(opts.limit), opts.browserPath))
+    );
+
+  program
+    .command('favorites')
+    .description('Read collected notes for the current account')
+    .option('-l, --limit <count>', 'Maximum number of notes (1–50)', '20')
+    .option('-b, --browser-path <path>', 'Custom browser binary path')
+    .action((opts: ListOptions) =>
+      showReadResult(() => profiles.listFavorites(Number(opts.limit), opts.browserPath))
+    );
+
+  program
+    .command('topics')
+    .description('Search for topic candidates')
+    .argument('<keyword>', 'Topic search keyword')
+    .option('-l, --limit <count>', 'Maximum number of topics (1–50)', '20')
+    .option('-b, --browser-path <path>', 'Custom browser binary path')
+    .action((keyword: string, opts: ListOptions) =>
+      showReadResult(() =>
+        new FeedService(config).searchTopics(keyword, Number(opts.limit), opts.browserPath)
+      )
+    );
+
   // User Notes: unified command with subcommands
   const userNoteCommand = program
     .command('usernote')
@@ -293,27 +385,25 @@ async function main(): Promise<void> {
     .command('delete')
     .description('Delete user notes')
     .option('--note-id <id>', 'Specific note ID to delete')
-    .option('--last-published', 'Delete the last published note')
+    .option('--last-published', 'Deprecated shortcut. Prefer --note-id to identify the target')
     .option('-b, --browser-path <path>', 'Custom browser binary path')
     .action(async (opts: { noteId?: string; lastPublished?: boolean; browserPath?: string }) => {
       const noteService = new NoteService(config);
       try {
+        if (opts.lastPublished && opts.noteId) {
+          throw new XHSError(
+            'Specify exactly one of --note-id or --last-published',
+            'InvalidDeleteTarget'
+          );
+        }
         if (opts.lastPublished) {
           const result = await noteService.deleteLastPublishedNote(opts.browserPath);
-          utils.printSuccess(result);
+          utils.writeJson(result, result.success ? 0 : 1);
         } else if (opts.noteId) {
           const result = await noteService.deleteNote(opts.noteId, opts.browserPath);
-          utils.printSuccess(result);
+          utils.writeJson(result, result.success ? 0 : 1);
         } else {
-          // Show help instead of JSON error when no arguments provided
-          console.log('Usage: xhs-mcp usernote delete [options]\n');
-          console.log('Delete user notes\n');
-          console.log('Options:');
-          console.log('  --note-id <id>             Specific note ID to delete');
-          console.log('  --last-published           Delete the last published note');
-          console.log('  -b, --browser-path <path>  Custom browser binary path');
-          console.log('  -h, --help                 display help for command');
-          process.exit(0);
+          userNoteCommand.commands.find((command) => command.name() === 'delete')?.outputHelp();
         }
       } catch (error) {
         utils.printError(error);
@@ -324,17 +414,23 @@ async function main(): Promise<void> {
   program
     .command('comment')
     .description('Comment on a note')
-    .requiredOption('--feed-id <id>', 'Feed ID')
-    .requiredOption('--xsec-token <token>', 'Security token for the feed')
+    .option('--feed-id <id>', 'Feed ID from search or feeds')
+    .option('--note-url <url>', 'Full XiaoHongShu note URL')
+    .option('--xsec-token <token>', 'Explicit token for the note')
     .requiredOption('-n, --note <text>', 'Comment content')
     .option('-b, --browser-path <path>', 'Custom browser binary path')
     .action(
-      async (opts: { feedId: string; xsecToken: string; note: string; browserPath?: string }) => {
+      async (opts: {
+        feedId?: string;
+        noteUrl?: string;
+        xsecToken?: string;
+        note: string;
+        browserPath?: string;
+      }) => {
         const feedService = new FeedService(config);
         try {
-          const result = await feedService.commentOnFeed(
-            opts.feedId,
-            opts.xsecToken,
+          const result = await feedService.commentOnNoteReference(
+            { feedId: opts.feedId, noteUrl: opts.noteUrl, xsecToken: opts.xsecToken },
             opts.note,
             opts.browserPath
           );
@@ -404,15 +500,28 @@ async function main(): Promise<void> {
   program
     .command('mcp')
     .description('Start XHS MCP server (stdio or http mode)')
-    .option('-m, --mode <mode>', 'Server mode: stdio or http', 'stdio')
-    .option('-p, --port <port>', 'HTTP server port (only for http mode)', '3000')
-    .option('--host <host>', 'HTTP bind address', '127.0.0.1')
+    .addOption(
+      new Option('-m, --mode <mode>', 'Server transport')
+        .choices(['stdio', 'http'])
+        .default('stdio')
+    )
+    .option('-p, --port <port>', 'HTTP server port (only for http mode)')
+    .option('--host <host>', 'HTTP bind address')
     .action(async (opts: { mode?: string; port?: string; host?: string }) => {
       try {
         if (opts.mode === 'http') {
-          const port = opts.port ? parseInt(opts.port, 10) : 3000;
+          const port = opts.port === undefined ? config.server.defaultPort : Number(opts.port);
+          if (
+            (opts.port !== undefined && !/^\d+$/.test(opts.port)) ||
+            !Number.isInteger(port) ||
+            port < 0 ||
+            port > 65535
+          ) {
+            throw new Error('HTTP port must be an integer between 0 and 65535');
+          }
+          const host = opts.host ?? config.server.defaultHost;
           const httpServer = new XHSHTTPMCPServer(port, {
-            host: opts.host,
+            host,
             authToken: process.env.XHS_MCP_AUTH_TOKEN,
             allowedOrigins: process.env.XHS_MCP_ALLOWED_ORIGINS?.split(',')
               .map((origin) => origin.trim())
@@ -421,7 +530,7 @@ async function main(): Promise<void> {
           await httpServer.start();
           const address = httpServer.address;
           console.log(
-            `XHS MCP HTTP Server listening on ${opts.host}:${address && typeof address !== 'string' ? address.port : port}`
+            `XHS MCP HTTP Server listening on ${host}:${address && typeof address !== 'string' ? address.port : port}`
           );
           const stop = async (): Promise<void> => {
             try {

@@ -21,17 +21,22 @@ export function makeSearchUrl(keyword: string): string {
   return `${XHS_SEARCH_URL}?${params.toString()}`;
 }
 
-export function makeFeedDetailUrl(feedId: string, xsecToken: string): string {
+export function makeFeedDetailUrl(
+  feedId: string,
+  xsecToken: string,
+  xsecSource = 'pc_feed'
+): string {
   const params = new URLSearchParams({
     xsec_token: xsecToken,
-    xsec_source: 'pc_feed',
+    xsec_source: xsecSource,
   });
   return `${XHS_EXPLORE_URL}/${feedId}?${params.toString()}`;
 }
 
 export function assertFeedPageAccessible(page: Page): void {
-  const url = page.url();
-  const path = new URL(url).pathname;
+  const address = new URL(page.url());
+  const path = address.pathname;
+  const url = address.origin + path;
   if (/^\/website-login\/captcha(?:\/|$)/.test(path)) {
     throw new XHSError(
       'Complete the platform verification before retrying',

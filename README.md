@@ -37,12 +37,37 @@
 
 - `xhs_auth_login`、`xhs_auth_qrcode`、`xhs_auth_logout`、`xhs_auth_status`
 - `xhs_discover_feeds`、`xhs_search_note`、`xhs_get_note_detail`
+- `xhs_get_self_profile`、`xhs_get_public_profile`、`xhs_get_author_notes`（账号和作者）
+- `xhs_list_favorites`、`xhs_search_topics`（收藏和话题）
 - `xhs_comment_on_note`
 - `xhs_get_user_notes`、`xhs_get_note_stats`、`xhs_delete_note`（用户笔记管理和指标）
 - `xhs_publish_content`（统一发布接口：`type`、`title`、`content`、`media_paths`、`tags`）
   - **图片发布**：1-18个图片文件或URL
   - **视频发布**：恰好1个视频文件
   - **混合使用**：支持图片URL和本地路径混合
+
+`status --local` 检查本地 Cookie 会话，`status` 验证在线登录。删除笔记建议显式传 `--note-id`。
+
+### 作者、收藏与话题
+
+```bash
+npx xhs-mcp whoami
+npx xhs-mcp user <内部用户-ID>
+npx xhs-mcp user-posts <内部用户-ID> --limit 10
+npx xhs-mcp favorites --limit 10
+npx xhs-mcp topics "露营" --limit 10
+```
+
+公开作者笔记返回个人主页首屏，自己的创作者中心笔记继续使用 `usernote list`。收藏结果的 `stopReason` 区分达到上限（`limit`）、确认见底（`end`）和加载停滞（`stalled`）。
+
+### 阅读笔记
+
+登录后，`search` 或 `feeds` 返回的笔记可直接按 ID 阅读。没有缓存时，可传完整笔记链接或显式 token。评论只有收到本次提交的确认才返回成功，结果未确认时先到笔记检查。
+
+```bash
+npx xhs-mcp read <note-id> --comment-limit 20
+npx xhs-mcp read '<full-note-url>'
+```
 
 ## 🚀 快速开始（MCP）
 

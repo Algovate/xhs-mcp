@@ -4,6 +4,7 @@
 
 import { AuthService } from '../../core/auth/auth.service';
 import { getConfig, getCookiesInfo } from '../../shared/index';
+import { XHS_RESOURCE_SCHEMAS, XHS_TOOL_SCHEMAS } from '../schemas/tool.schemas';
 
 export class ResourceHandlers {
   private authService: AuthService;
@@ -38,15 +39,13 @@ export class ResourceHandlers {
 
   async getStatusResource(): Promise<string> {
     try {
-      // Quick status check (but don't fail if it errors)
-      let authStatus: any = { status: 'unknown', error: 'Status check not performed' };
+      const authStatus = this.authService.checkLocalStatus();
+      let cookiesInfo: ReturnType<typeof getCookiesInfo> | undefined;
       try {
-        authStatus = await this.authService.checkStatus();
-      } catch (error) {
-        authStatus = { status: 'error', error: String(error) };
+        cookiesInfo = getCookiesInfo();
+      } catch {
+        // An invalid session marker must not hide the local authentication status.
       }
-
-      const cookiesInfo = getCookiesInfo();
       const config = getConfig();
 
       const statusData = {
@@ -58,13 +57,13 @@ export class ResourceHandlers {
         },
         authentication: authStatus,
         cookies: {
-          fileExists: cookiesInfo.fileExists,
-          cookieCount: cookiesInfo.cookieCount,
+          fileExists: cookiesInfo?.fileExists ?? false,
+          cookieCount: cookiesInfo?.cookieCount ?? 0,
         },
         capabilities: {
-          toolsAvailable: 8,
+          toolsAvailable: XHS_TOOL_SCHEMAS.length,
           promptsAvailable: 0,
-          resourcesAvailable: 3,
+          resourcesAvailable: XHS_RESOURCE_SCHEMAS.length,
         },
       };
 

@@ -2,105 +2,16 @@
 
 This directory contains test scripts and fixtures for xhs-mcp.
 
-## 📁 Directory Structure
-
-```
-tests/
-├── integration/              # Integration test scripts
-│   ├── image-downloader.test.js    # Image URL download tests
-│   └── title-validation.test.js    # Title validation tests
-├── fixtures/                 # Test data and fixtures
-│   └── Bert.jpg             # Sample image for testing
-└── README.md                # This file
-```
-
-## 🧪 Running Tests
-
-### Run All Tests
+## Running tests
 
 ```bash
 npm test
+npx tsx --test tests/integration/media-validation.test.ts
 ```
 
-### Run Individual Tests
+The media tests import the production image downloader and title validator. The downloader serves a local JPEG fixture over loopback and verifies the saved image, cache hit and HTTP failure. Title tests verify the display-width limit for CJK and ASCII.
 
-```bash
-# Test image downloader
-node tests/integration/image-downloader.test.js
-
-# Test title validation
-node tests/integration/title-validation.test.js
-```
-
-### Enable Debug Logging
-
-```bash
-XHS_ENABLE_LOGGING=true node tests/integration/image-downloader.test.js
-```
-
-## 📋 Test Coverage
-
-### Integration Tests
-
-#### 1. Image Downloader Tests (`image-downloader.test.js`)
-
-Tests the image URL download and caching functionality:
-
-- ✅ Download single image from URL
-- ✅ Download multiple images concurrently
-- ✅ Process mixed paths (URLs + local files)
-- ✅ Cache mechanism (avoid duplicate downloads)
-- ✅ URL detection and validation
-
-**Expected Output:**
-```
-🚀 Testing image URL download feature...
-
-✅ ImageDownloader created
-
-📥 Test 1: Downloading single image...
-✅ Downloaded: ./temp_images/img_abc123_1234567890.jpg
-   File size: 45.67 KB
-   Cached: false
-
-...
-
-🎉 All tests passed!
-```
-
-#### 2. Title Validation Tests (`title-validation.test.js`)
-
-Tests the title width validation according to Xiaohongshu's display rules:
-
-- ✅ English-only titles
-- ✅ Chinese-only titles
-- ✅ Mixed language titles
-- ✅ Emoji handling
-- ✅ Width calculation (CJK: 2 units, ASCII: 1 unit)
-- ✅ Title truncation
-- ✅ Detailed character breakdown
-- ✅ Edge cases
-
-**Expected Output:**
-```
-🧪 Testing Title Width Validation
-
-XHS Title Constraints: Max 40 units
-
-📊 Test Results:
-
-Test 1: English only
-────────────────────────────────────────────────────────────
-Title: "Hello World"
-Length: 11 characters
-Width: 11 units (max: 40)
-Remaining: 29 units
-Status: ✅ Valid
-
-...
-```
-
-#### 3. Browser tests
+## Browser tests
 
 - `search-readiness.test.ts` covers fresh search responses, filter combinations, sort-only refreshes, competing requests, updated note metadata, errors, and navigation interruptions.
 - `feed-comments.test.ts` covers top-level limits, hidden end markers, closed comments, stalled loading, and detail calls without a limit.
@@ -122,7 +33,7 @@ When adding new tests:
 
 1. Place integration tests in `tests/integration/`
 2. Add test data to `tests/fixtures/`
-3. Use `*.test.ts` for source-level tests and `*.test.js` for existing JavaScript suites
+3. Use `*.test.ts` for integration tests
 4. Include clear test descriptions and expected outputs
 5. Update this README with test coverage information
 
@@ -181,15 +92,9 @@ npm test
 
 To check the built CLI and MCP handshake, run `npm pack --dry-run`.
 
+With a signed-in test account, run `npm run build` and then `node scripts/smoke-readonly.js --keyword "camping"` to check the online read workflows. The script reports tool status and omits account data and tokens. By default, `npm test` uses local fixtures.
+
 ## 🐛 Troubleshooting
-
-### Image Download Test Fails
-
-Check your internet connection and ensure the test URLs are accessible:
-
-```bash
-curl -I https://picsum.photos/800/600
-```
 
 ### Title Validation Test Fails
 

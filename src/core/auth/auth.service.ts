@@ -6,7 +6,7 @@ import { Config, LoginResult, StatusResult } from '../../shared/types';
 import { LoginTimeoutError, LoginFailedError, XHSError } from '../../shared/errors';
 import { BaseService } from '../../shared/base.service';
 import { BrowserManager } from '../browser/browser.manager';
-import { deleteCookiesFile, getCookieSession } from '../../shared/cookies';
+import { deleteCookiesFile, getCookieSession, inspectSavedSession } from '../../shared/cookies';
 import { isLoggedIn, getLoginStatusWithProfile } from '../../shared/xhs.utils';
 import { logger } from '../../shared/logger';
 import { sleep } from '../../shared/utils';
@@ -288,6 +288,11 @@ export class AuthService extends BaseService {
         action: 'none',
       };
     }
+  }
+
+  checkLocalStatus() {
+    const savedSession = inspectSavedSession(this.config.paths.cookiesFile);
+    return { success: savedSession !== 'unreadable', savedSession };
   }
 
   async checkStatus(browserPath?: string): Promise<StatusResult> {

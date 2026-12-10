@@ -8,6 +8,7 @@ import type { SearchFilters } from '../../core/feeds/search-filters';
 import type { PublishDeclarations, PublishVisibility } from '../../core/publishing/publish.types';
 import { PublishService } from '../../core/publishing/publish.service';
 import { NoteStatsService } from '../../core/notes/note-stats.service';
+import { ProfileService } from '../../core/profiles/profile.service';
 import { NoteService } from '../../core/notes/note.service';
 import { BrowserManager } from '../../core/browser/browser.manager';
 import { getConfig } from '../../shared/config';
@@ -29,6 +30,7 @@ export interface ToolRequestArgs {
   keyword?: string;
   filters?: SearchFilters;
   feed_id?: string;
+  note_url?: string;
   xsec_token?: string;
   comment_limit?: number;
   note?: string;
@@ -43,6 +45,7 @@ export interface ToolRequestArgs {
   limit?: number;
   cursor?: string;
   note_id?: string;
+  user_id?: string;
   last_published?: boolean;
 }
 
@@ -59,6 +62,7 @@ export class ToolHandlers {
   private publishService: PublishService;
   private noteService: NoteService;
   private noteStatsService: NoteStatsService;
+  private profileService: ProfileService;
 
   constructor() {
     const config = getConfig();
@@ -68,6 +72,7 @@ export class ToolHandlers {
     this.publishService = new PublishService(config, browserManager);
     this.noteService = new NoteService(config, browserManager);
     this.noteStatsService = new NoteStatsService(config, browserManager);
+    this.profileService = new ProfileService(config, browserManager);
   }
 
   async handleAuthLogin(browserPath?: string): Promise<TextToolResponse> {
@@ -133,12 +138,11 @@ export class ToolHandlers {
     feedId?: string,
     xsecToken?: string,
     browserPath?: string,
-    commentLimit?: number
+    commentLimit?: number,
+    noteUrl?: string
   ): Promise<TextToolResponse> {
-    validateRequiredParams({ feedId, xsecToken }, ['feedId', 'xsecToken']);
-    const result = await this.feedService.getFeedDetail(
-      feedId!,
-      xsecToken!,
+    const result = await this.feedService.readNote(
+      { feedId, noteUrl, xsecToken },
       browserPath,
       commentLimit
     );
@@ -149,10 +153,15 @@ export class ToolHandlers {
     feedId?: string,
     xsecToken?: string,
     note?: string,
-    browserPath?: string
+    browserPath?: string,
+    noteUrl?: string
   ): Promise<TextToolResponse> {
-    validateRequiredParams({ feedId, xsecToken, note }, ['feedId', 'xsecToken', 'note']);
-    const result = await this.feedService.commentOnFeed(feedId!, xsecToken!, note!, browserPath);
+    validateRequiredParams({ note }, ['note']);
+    const result = await this.feedService.commentOnNoteReference(
+      { feedId, noteUrl, xsecToken },
+      note!,
+      browserPath
+    );
     return createMcpToolResponse(result);
   }
 
@@ -217,15 +226,15 @@ export class ToolHandlers {
     lastPublished?: boolean,
     browserPath?: string
   ): Promise<TextToolResponse> {
+    if (Boolean(noteId) === Boolean(lastPublished)) {
+      throw new XHSError('Specify exactly one of note_id or last_published', 'InvalidDeleteTarget');
+    }
     if (lastPublished) {
       const result = await this.noteService.deleteLastPublishedNote(browserPath);
       return createMcpToolResponse(result);
-    } else if (noteId) {
-      const result = await this.noteService.deleteNote(noteId, browserPath);
-      return createMcpToolResponse(result);
-    } else {
-      throw new Error('Either note_id or last_published must be specified');
     }
+    const result = await this.noteService.deleteNote(noteId!, browserPath);
+    return createMcpToolResponse(result);
   }
 
   async handleToolRequest(name: string, args: ToolRequestArgs = {}): Promise<ToolResponse> {
@@ -254,7 +263,8 @@ export class ToolHandlers {
             args?.feed_id,
             args?.xsec_token,
             args?.browser_path,
-            args?.comment_limit
+            args?.comment_limit,
+            args?.note_url
           );
 
         case 'xhs_comment_on_note':
@@ -262,7 +272,8 @@ export class ToolHandlers {
             args?.feed_id,
             args?.xsec_token,
             args?.note,
-            args?.browser_path
+            args?.browser_path,
+            args?.note_url
           );
 
         case 'xhs_publish_content':
@@ -276,6 +287,40 @@ export class ToolHandlers {
             args?.visibility,
             { original: args?.is_original, aiGenerated: args?.is_ai_generated }
           );
+
+        case 'xhs_get_self_profile':
+          return createMcpToolResponse({
+            success: true,
+            data: await this.profileService.getSelfProfile(args.browser_path),
+          });
+
+        case 'xhs_get_public_profile':
+          return createMcpToolResponse({
+            success: true,
+            data: await this.profileService.getProfile(args.user_id!, args.browser_path),
+          });
+
+        case 'xhs_get_author_notes':
+          return createMcpToolResponse({
+            success: true,
+            ...(await this.profileService.getAuthorNotes(
+              args.user_id!,
+              args.limit,
+              args.browser_path
+            )),
+          });
+
+        case 'xhs_list_favorites':
+          return createMcpToolResponse({
+            success: true,
+            ...(await this.profileService.listFavorites(args.limit, args.browser_path)),
+          });
+
+        case 'xhs_search_topics':
+          return createMcpToolResponse({
+            success: true,
+            ...(await this.feedService.searchTopics(args.keyword!, args.limit, args.browser_path)),
+          });
 
         case 'xhs_get_user_notes':
           return await this.handleGetUserNotes(args?.limit, args?.cursor, args?.browser_path);

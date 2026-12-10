@@ -1,3 +1,4 @@
+import type { Page } from 'puppeteer';
 /**
  * Feed operations service for XHS MCP Server
  */
@@ -11,6 +12,7 @@ import {
   FeedItem,
 } from '../../shared/types';
 import {
+  BrowserNavigationError,
   FeedError,
   FeedParsingError,
   FeedNotFoundError,
@@ -26,9 +28,15 @@ import {
   isLoggedIn,
   assertFeedPageAccessible,
 } from '../../shared/xhs.utils';
+import { getCookieScope, sameCookieScope } from '../../shared/cookies';
 import { logger } from '../../shared/logger';
 import { sleep } from '../../shared/utils';
+import { parseNoteReference, type NoteReference, type NoteReferenceInput } from './note-reference';
+import { NoteReferenceStore, type ResolvedNoteReference } from './note-reference-store';
+import { submitComment } from './comment-submission';
 import { loadSearchResults } from './search-results';
+import { boundedListLimit } from '../../shared/page-state';
+import { readTopicResults } from './topic-search';
 import { loadFeedComments, validateCommentLimit } from './feed-comments';
 import {
   matchesSearchFilters,
@@ -40,6 +48,45 @@ import {
 export class FeedService extends BaseService {
   constructor(config: Config, browserManager?: BrowserManager) {
     super(config, browserManager);
+  }
+
+  private readonly noteReferences = new NoteReferenceStore(this.config.paths.cookiesFile);
+
+  private async resolveNote(page: Page, reference: NoteReference): Promise<ResolvedNoteReference> {
+    if (reference.xsecToken) return { ...reference, xsecToken: reference.xsecToken };
+    const stored = this.noteReferences.lookup(
+      await this.browserManager.getActivePageCookieScope(page),
+      reference.feedId
+    );
+    if (!stored) {
+      throw new XHSError(
+        'Search for the note in this session or provide a note URL with its token',
+        'NoteReferenceMissing'
+      );
+    }
+    return stored;
+  }
+
+  private async openNotePage(page: Page, detailUrl: string): Promise<void> {
+    try {
+      await this.browserManager.navigateWithRetry(page, detailUrl);
+    } catch {
+      const target = new URL(detailUrl);
+      throw new BrowserNavigationError('Could not open the note page', {
+        url: target.origin + target.pathname,
+      });
+    }
+  }
+
+  private async assertNoteSession(page: Page, reference: NoteReference): Promise<void> {
+    if (reference.xsecToken) return;
+    const scope = await this.browserManager.getActivePageCookieScope(page);
+    if (!scope || !sameCookieScope(scope, getCookieScope(this.config.paths.cookiesFile))) {
+      throw new XHSError(
+        'The saved login session changed. Search for the note again.',
+        'NoteReferenceMissing'
+      );
+    }
   }
 
   async getFeedList(browserPath?: string): Promise<FeedListResult> {
@@ -101,6 +148,10 @@ export class FeedService extends BaseService {
         }
 
         const feedsValue = JSON.parse(feedData) as unknown[];
+        this.noteReferences.remember(
+          await this.browserManager.getActivePageCookieScope(page),
+          feedsValue
+        );
 
         return {
           success: true,
@@ -162,6 +213,10 @@ export class FeedService extends BaseService {
           }
         }
 
+        this.noteReferences.remember(
+          await this.browserManager.getActivePageCookieScope(page),
+          feeds
+        );
         return {
           success: true,
           keyword: trimmedKeyword,
@@ -186,23 +241,47 @@ export class FeedService extends BaseService {
     }
   }
 
+  async searchTopics(keyword: string, limit = 20, browserPath?: string) {
+    const query = typeof keyword === 'string' ? keyword.trim() : '';
+    if (!query) throw new FeedError('Topic keyword cannot be empty');
+    boundedListLimit(limit);
+    const url = new URL(makeSearchUrl(query));
+    url.searchParams.set('type', 'topic');
+    const page = await this.browserManager.createPage(true, browserPath, true);
+    try {
+      return await readTopicResults(page, query, limit, this.config.browser.defaultTimeout, () =>
+        this.browserManager.navigateWithRetry(page, url.toString(), 'domcontentloaded')
+      );
+    } finally {
+      await page.close();
+    }
+  }
+
   async getFeedDetail(
     feedId: string,
     xsecToken: string,
     browserPath?: string,
     commentLimit?: number
   ): Promise<FeedDetailResult> {
-    if (!feedId || !xsecToken) {
-      throw new FeedError('Both feed_id and xsec_token are required');
-    }
+    return this.readNote({ feedId, xsecToken }, browserPath, commentLimit);
+  }
+
+  async readNote(
+    input: NoteReferenceInput,
+    browserPath?: string,
+    commentLimit?: number
+  ): Promise<FeedDetailResult> {
+    const reference = parseNoteReference(input);
+    const { feedId } = reference;
     validateCommentLimit(commentLimit);
 
     try {
       const page = await this.getBrowserManager().createPage(true, browserPath, true);
 
       try {
-        const detailUrl = makeFeedDetailUrl(feedId, xsecToken);
-        await this.getBrowserManager().navigateWithRetry(page, detailUrl);
+        const { xsecToken, xsecSource } = await this.resolveNote(page, reference);
+        const detailUrl = makeFeedDetailUrl(feedId, xsecToken, xsecSource);
+        await this.openNotePage(page, detailUrl);
         assertFeedPageAccessible(page);
         const state = await extractInitialState(page);
         assertFeedPageAccessible(page);
@@ -211,12 +290,11 @@ export class FeedService extends BaseService {
         if (!state || !noteData || !noteData.noteDetailMap) {
           throw new FeedParsingError(`Could not extract note details for feed: ${feedId}`, {
             feedId,
-            url: detailUrl,
           });
         }
 
         const noteDetailMap = noteData.noteDetailMap as Record<string, unknown>;
-        if (!(feedId in noteDetailMap)) {
+        if (!Object.hasOwn(noteDetailMap, feedId)) {
           throw new FeedNotFoundError(`Feed ${feedId} not found in note details`, {
             feedId,
             availableFeeds: Object.keys(noteDetailMap),
@@ -233,6 +311,7 @@ export class FeedService extends BaseService {
           );
         }
 
+        await this.assertNoteSession(page, reference);
         return {
           success: true,
           feedId,
@@ -262,21 +341,28 @@ export class FeedService extends BaseService {
     note: string,
     browserPath?: string
   ): Promise<CommentResult> {
-    if (!feedId || !xsecToken || !note) {
-      throw new FeedError('feed_id, xsec_token, and note are all required');
-    }
+    return this.commentOnNoteReference({ feedId, xsecToken }, note, browserPath);
+  }
 
-    if (note.trim().length === 0) {
+  async commentOnNoteReference(
+    input: NoteReferenceInput,
+    note: string,
+    browserPath?: string
+  ): Promise<CommentResult> {
+    const reference = parseNoteReference(input);
+    const { feedId } = reference;
+    if (typeof note !== 'string' || !note.trim())
       throw new FeedError('Comment note cannot be empty');
-    }
 
     try {
       const page = await this.getBrowserManager().createPage(false, browserPath, true);
 
       try {
-        const detailUrl = makeFeedDetailUrl(feedId, xsecToken);
-        await this.getBrowserManager().navigateWithRetry(page, detailUrl);
+        const { xsecToken, xsecSource } = await this.resolveNote(page, reference);
+        const detailUrl = makeFeedDetailUrl(feedId, xsecToken, xsecSource);
+        await this.openNotePage(page, detailUrl);
         await sleep(1000);
+        assertFeedPageAccessible(page);
 
         // Check if logged in
         if (!(await isLoggedIn(page))) {
@@ -286,37 +372,12 @@ export class FeedService extends BaseService {
           });
         }
 
-        // Click on comment input
-        const commentInputSelector = 'div.input-box div.content-edit span';
-        if (!(await this.getBrowserManager().tryWaitForSelector(page, commentInputSelector))) {
-          throw new FeedError('Comment input not found on page', {
-            feedId,
-            selector: commentInputSelector,
-          });
-        }
-
-        const commentInput = await page.$(commentInputSelector);
-        if (commentInput) {
-          await commentInput.click();
-        }
-
-        // Fill comment note
-        const editorSelector = 'div.input-box div.content-edit p.content-input';
-        const editor = await page.$(editorSelector);
-
-        if (editor) {
-          await editor.click();
-          await editor.type(note, { delay: 30 });
-        }
-        await sleep(1000);
-
-        // Submit comment
-        const submitSelector = 'div.bottom button.submit';
-        const submitButton = await page.$(submitSelector);
-        if (submitButton) {
-          await submitButton.click();
-        }
-        await sleep(2000); // Wait for submission
+        await submitComment(page, {
+          feedId,
+          text: note,
+          timeoutMs: this.config.browser.defaultTimeout,
+          verify: () => this.assertNoteSession(page, reference),
+        });
 
         return {
           success: true,
@@ -329,7 +390,7 @@ export class FeedService extends BaseService {
         await page.close();
       }
     } catch (error) {
-      if (error instanceof FeedError || error instanceof NotLoggedInError) {
+      if (error instanceof XHSError) {
         throw error;
       }
       logger.error(`Failed to comment on feed ${feedId}: ${error}`);
