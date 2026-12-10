@@ -2,7 +2,7 @@ import type { ElementHandle, Page } from 'puppeteer';
 import { PublishError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
 import { PUBLISH_VISIBILITY_LABELS, type PublishVisibility } from './publish.types';
-import { selectPublishOption } from './publish-select';
+import { withPublishOption } from './publish-select';
 
 const topicLinks = 'a[data-topic]';
 const topicOptions = '#creator-editor-topic-container .item';
@@ -98,7 +98,6 @@ export async function insertPublishTopics(
   }
 }
 
-const visibilityControl = '.permission-card-wrapper .d-select-content';
 const visibilityOptions = '.d-options-wrapper .d-grid-item .custom-option';
 
 export function validatePublishVisibility(visibility?: PublishVisibility): void {
@@ -110,35 +109,42 @@ export function validatePublishVisibility(visibility?: PublishVisibility): void 
   }
 }
 
-export async function setPublishVisibility(
+export async function withPublishVisibility<T>(
   page: Page,
   visibility: PublishVisibility,
-  timeout: number
-): Promise<void> {
+  timeout: number,
+  run: (verify: () => Promise<void>) => Promise<T>
+): Promise<T> {
   validatePublishVisibility(visibility);
-  const label = PUBLISH_VISIBILITY_LABELS[visibility];
+  const message = `Could not confirm publish visibility: ${visibility}`;
+  let selectionConfirmed = false;
   try {
-    const control = await page.waitForSelector(visibilityControl, { visible: true, timeout });
-    if (!control) throw new Error('Visibility control is missing');
-    try {
-      await selectPublishOption(
-        page,
-        control as ElementHandle<HTMLElement>,
-        {
-          label,
-          optionSelector: visibilityOptions,
-          controlSelector: visibilityControl,
-        },
-        timeout
-      );
-    } finally {
-      await control.dispose();
-    }
-  } catch (error) {
-    throw new PublishError(
-      `Could not confirm publish visibility: ${visibility}`,
-      { visibility },
-      error instanceof Error ? error : undefined
+    return await withPublishOption(
+      page,
+      {
+        label: PUBLISH_VISIBILITY_LABELS[visibility],
+        optionSelector: visibilityOptions,
+        controlSelector: '.permission-card-wrapper',
+        labelSelector: '.d-select-content',
+      },
+      timeout,
+      async (verify) => {
+        selectionConfirmed = true;
+        return run(async () => {
+          try {
+            await verify();
+          } catch (error) {
+            throw new PublishError(
+              message,
+              { visibility },
+              error instanceof Error ? error : undefined
+            );
+          }
+        });
+      }
     );
+  } catch (error) {
+    if (selectionConfirmed) throw error;
+    throw new PublishError(message, { visibility }, error instanceof Error ? error : undefined);
   }
 }

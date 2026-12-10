@@ -30,7 +30,12 @@ import { logger } from '../../shared/logger';
 import { sleep } from '../../shared/utils';
 import { loadSearchResults } from './search-results';
 import { loadFeedComments, validateCommentLimit } from './feed-comments';
-import { openSearchFilter, resolveSearchFilters, type SearchFilters } from './search-filters';
+import {
+  matchesSearchFilters,
+  openSearchFilter,
+  resolveSearchFilters,
+  type SearchFilters,
+} from './search-filters';
 
 export class FeedService extends BaseService {
   constructor(config: Config, browserManager?: BrowserManager) {
@@ -121,7 +126,11 @@ export class FeedService extends BaseService {
     }
   }
 
-  async searchFeeds(keyword: string, browserPath?: string, filters?: SearchFilters): Promise<SearchResult> {
+  async searchFeeds(
+    keyword: string,
+    browserPath?: string,
+    filters?: SearchFilters
+  ): Promise<SearchResult> {
     if (!keyword || !keyword.trim()) {
       throw new FeedError('Search keyword cannot be empty');
     }
@@ -135,14 +144,19 @@ export class FeedService extends BaseService {
       try {
         const searchUrl = makeSearchUrl(trimmedKeyword);
         const timeout = this.config.browser.defaultTimeout;
-        let feedsValue = await loadSearchResults(page, trimmedKeyword, timeout, () =>
+        let feeds = await loadSearchResults(page, trimmedKeyword, timeout, () =>
           this.getBrowserManager().navigateWithRetry(page, searchUrl, 'domcontentloaded')
         );
 
+        const applied: typeof options = [];
         for (const filter of options) {
+          applied.push(filter);
           const option = await openSearchFilter(page, filter, Math.min(timeout, 5000));
           try {
-            feedsValue = await loadSearchResults(page, trimmedKeyword, timeout, () => option.click());
+            feeds = await loadSearchResults(page, trimmedKeyword, timeout, () => option.click(), {
+              matchesRequest: (body) => matchesSearchFilters(body, applied),
+              sorted: applied[0].field === 'sort_by',
+            });
           } finally {
             await option.dispose();
           }
@@ -151,8 +165,8 @@ export class FeedService extends BaseService {
         return {
           success: true,
           keyword: trimmedKeyword,
-          feeds: feedsValue as FeedItem[],
-          count: feedsValue.length,
+          feeds,
+          count: feeds.length,
           searchUrl,
         };
       } finally {
@@ -211,7 +225,12 @@ export class FeedService extends BaseService {
 
         const detail = noteDetailMap[feedId] as Record<string, unknown>;
         if (commentLimit !== undefined) {
-          detail.comments = await loadFeedComments(page, feedId, commentLimit, this.config.browser.defaultTimeout);
+          detail.comments = await loadFeedComments(
+            page,
+            feedId,
+            commentLimit,
+            this.config.browser.defaultTimeout
+          );
         }
 
         return {
@@ -224,9 +243,7 @@ export class FeedService extends BaseService {
         await page.close();
       }
     } catch (error) {
-      if (
-        error instanceof XHSError
-      ) {
+      if (error instanceof XHSError) {
         throw error;
       }
       logger.error(`Failed to get feed detail for ${feedId}: ${error}`);

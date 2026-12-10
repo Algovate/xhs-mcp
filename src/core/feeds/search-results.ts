@@ -4,9 +4,19 @@ import { XHSError } from '../../shared/errors';
 import { assertFeedPageAccessible } from '../../shared/xhs.utils';
 import { sleep } from '../../shared/utils';
 
-type SearchOutcome = 'pending' | 'empty' | Set<string> | XHSError;
+interface SearchNote {
+  id: string;
+  token?: string;
+  title?: string;
+}
 
-function isSearchRequest(request: HTTPRequest, keyword: string): boolean {
+type SearchOutcome = 'pending' | 'empty' | SearchNote[] | XHSError;
+interface SearchRefresh {
+  matchesRequest: (body: Record<string, unknown>) => boolean;
+  sorted: boolean;
+}
+
+function isSearchRequest(request: HTTPRequest, keyword: string, refresh?: SearchRefresh): boolean {
   const url = new URL(request.url());
   if (
     !url.hostname.endsWith('.xiaohongshu.com') ||
@@ -17,13 +27,15 @@ function isSearchRequest(request: HTTPRequest, keyword: string): boolean {
 
   try {
     const body = JSON.parse(request.postData() ?? '');
-    return body.keyword === keyword && body.page === 1;
+    return (
+      body.keyword === keyword && body.page === 1 && (!refresh || refresh.matchesRequest(body))
+    );
   } catch {
     return false;
   }
 }
 
-async function readSearchResponse(response: HTTPResponse): Promise<Set<string> | 'empty'> {
+async function readSearchResponse(response: HTTPResponse): Promise<SearchNote[] | 'empty'> {
   if (!response.ok()) throw new Error(`HTTP ${response.status()}`);
   const body = await response.json();
   if (body?.success !== true || body.code !== 0 || !body.data) {
@@ -32,13 +44,24 @@ async function readSearchResponse(response: HTTPResponse): Promise<Set<string> |
 
   const { items, has_more } = body.data;
   if (Array.isArray(items) && items.length > 0) {
-    return new Set(
-      items.flatMap((item: { id?: unknown; note_id?: unknown; model_type?: unknown }) => {
-        if (item?.model_type && item.model_type !== 'note') return [];
-        const id = item?.id ?? item?.note_id;
-        return typeof id === 'string' ? [id] : [];
-      })
-    );
+    const notes = new Map<string, SearchNote>();
+    let hasNoteItem = false;
+    for (const item of items) {
+      if (item?.model_type && item.model_type !== 'note') continue;
+      hasNoteItem = true;
+      const id = item?.id ?? item?.note_id;
+      if (typeof id !== 'string' || notes.has(id)) continue;
+      const token = item.xsec_token ?? item.xsecToken;
+      const title = item.note_card?.display_title ?? item.noteCard?.displayTitle;
+      notes.set(id, {
+        id,
+        token: typeof token === 'string' && token ? token : undefined,
+        title: typeof title === 'string' ? title : undefined,
+      });
+    }
+    if (notes.size) return Array.from(notes.values());
+    if (!hasNoteItem && has_more === false) return 'empty';
+    throw new Error('Search response did not contain usable note identities');
   }
   if (has_more === false) return 'empty';
   throw new Error('The response did not confirm an empty search');
@@ -67,12 +90,13 @@ export async function loadSearchResults(
   page: Page,
   keyword: string,
   timeout: number,
-  navigate: () => Promise<void>
+  navigate: () => Promise<void>,
+  refresh?: SearchRefresh
 ): Promise<FeedItem[]> {
   let search: { request?: HTTPRequest; outcome: SearchOutcome } = { outcome: 'pending' };
 
   const onRequest = (request: HTTPRequest) => {
-    if (isSearchRequest(request, keyword)) search = { request, outcome: 'pending' };
+    if (isSearchRequest(request, keyword, refresh)) search = { request, outcome: 'pending' };
   };
   const onResponse = async (response: HTTPResponse) => {
     const request = response.request();
@@ -80,12 +104,12 @@ export async function loadSearchResults(
     const outcome = await readSearchResponse(response).catch(
       (error) => new XHSError(String(error), 'SearchRequestError', { keyword })
     );
-    if (request === search.request) search = { request, outcome };
+    if (request === search.request) search = { ...search, outcome };
   };
   const onFailed = (request: HTTPRequest) => {
     if (request !== search.request) return;
     search = {
-      request,
+      ...search,
       outcome: new XHSError('The search request failed to load', 'SearchRequestError', { keyword }),
     };
   };
@@ -108,17 +132,32 @@ export async function loadSearchResults(
       if (outcome instanceof XHSError) throw outcome;
       if (state?.feeds && state.status !== 'loading') {
         const feeds = JSON.parse(state.feeds) as FeedItem[];
-        if (feeds.length === 0 && outcome === 'empty') return feeds;
-        if (state.status !== 'error' && outcome instanceof Set && outcome.size > 0) {
-          const noteIds = new Set(
-            feeds.flatMap((feed) => {
-              const type = Reflect.get(feed, 'modelType');
-              return type && type !== 'note' ? [] : [feed.id];
-            })
-          );
-          if (noteIds.size === outcome.size && Array.from(noteIds).every((id) => outcome.has(id))) {
-            return feeds;
-          }
+        const notes = new Map<string, FeedItem>();
+        for (const feed of feeds) {
+          const type = Reflect.get(feed, 'modelType');
+          if ((!type || type === 'note') && !notes.has(feed.id)) notes.set(feed.id, feed);
+        }
+        if (notes.size === 0 && outcome === 'empty') return [];
+        if (state.status !== 'error' && Array.isArray(outcome) && notes.size === outcome.length) {
+          const order = Array.from(notes.keys());
+          const matches = outcome.every(({ id, token, title }, index) => {
+            const note = notes.get(id);
+            if (!note) return false;
+            const view = note as FeedItem & {
+              xsecToken?: string;
+              xsec_token?: string;
+              noteCard?: { displayTitle?: string };
+              note_card?: { display_title?: string };
+            };
+            return (
+              (!refresh?.sorted || id === order[index]) &&
+              (token === undefined || token === (view.xsecToken ?? view.xsec_token)) &&
+              (title === undefined ||
+                title ===
+                  (view.noteCard?.displayTitle ?? view.note_card?.display_title ?? view.title))
+            );
+          });
+          if (matches) return feeds;
         }
       }
       await sleep(100);

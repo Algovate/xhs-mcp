@@ -40,11 +40,16 @@ async function readComments(page: Page, feedId: string): Promise<CommentSnapshot
         list.push(comment);
       }
     }
-    const end = document.querySelector('.comments-container .end-container, .no-comments-text');
+    const end = Array.from(
+      document.querySelectorAll('.comments-container .end-container, .no-comments-text')
+    ).some(
+      (marker) =>
+        marker.getClientRects().length > 0 && getComputedStyle(marker).visibility === 'visible'
+    );
     const hasMore = raw?.hasMore?.value ?? raw?.hasMore?._value ?? raw?.hasMore;
     return JSON.stringify({
       list,
-      hasMore: end?.getClientRects().length ? false : typeof hasMore === 'boolean' ? hasMore : null,
+      hasMore: end ? false : typeof hasMore === 'boolean' ? hasMore : null,
     });
   }, feedId);
   assertFeedPageAccessible(page);

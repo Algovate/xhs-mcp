@@ -24,15 +24,12 @@ export class PublishService extends BaseService {
     visibility?: PublishVisibility,
     declarations?: PublishDeclarations
   ): Promise<PublishResult> {
-    return this.imageService.publishNote(
-      title,
-      content,
-      imagePaths,
+    return this.imageService.publishWithOptions(title, content, imagePaths, {
       tags,
       browserPath,
       visibility,
-      declarations
-    );
+      declarations,
+    });
   }
 
   public async publishVideo(
@@ -44,15 +41,12 @@ export class PublishService extends BaseService {
     visibility?: PublishVisibility,
     declarations?: PublishDeclarations
   ): Promise<PublishResult> {
-    return this.videoService.publishVideo(
-      title,
-      content,
-      videoPath,
+    return this.videoService.publishWithOptions(title, content, videoPath, {
       tags,
       browserPath,
       visibility,
-      declarations
-    );
+      declarations,
+    });
   }
 
   public async publishContent(

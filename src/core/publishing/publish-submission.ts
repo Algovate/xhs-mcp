@@ -77,7 +77,11 @@ function observePublishReceipts(expectedOrigin: string, ignoreExisting: boolean)
   Reflect.set(window, '__xhsMcpReceiptObserver', observer);
 }
 
-export async function submitPublishForm(page: Page, timeout: number): Promise<string | null> {
+export async function submitPublishForm(
+  page: Page,
+  timeout: number,
+  verify?: () => Promise<void>
+): Promise<string | null> {
   const button = await findPublishButton(page);
   if (!button) throw new PublishError('Could not find an available publish button');
 
@@ -85,6 +89,7 @@ export async function submitPublishForm(page: Page, timeout: number): Promise<st
   const script = await page.evaluateOnNewDocument(observePublishReceipts, origin, false);
   try {
     await page.evaluate(observePublishReceipts, origin, true);
+    await verify?.();
     try {
       await button.click();
     } catch (error) {

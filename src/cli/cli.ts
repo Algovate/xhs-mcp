@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { XHSMCPServer, XHSHTTPMCPServer } from '../server/index';
 import { XHS_TOOL_SCHEMAS } from '../server/schemas/tool.schemas';
 import { FeedService } from '../core/feeds/feed.service';
-import type { SearchFilters } from '../core/feeds/search-filters';
+import { SEARCH_FILTER_GROUPS, type SearchFilters } from '../core/feeds/search-filters';
 import type { PublishVisibility } from '../core/publishing/publish.types';
 import { PublishService } from '../core/publishing/publish.service';
 import { NoteService } from '../core/notes/note.service';
@@ -234,9 +234,15 @@ async function main(): Promise<void> {
     .description('Search notes by keyword')
     .requiredOption('-k, --keyword <keyword>', 'Search keyword')
     .option('-b, --browser-path <path>', 'Custom browser binary path')
-    .option('--sort-by <value>', 'Sort results (综合|最新|最多点赞|最多评论|最多收藏)')
-    .option('--note-type <value>', 'Filter note type (不限|视频|图文)')
-    .option('--publish-time <value>', 'Filter publication time (不限|一天内|一周内|半年内)')
+    .option('--sort-by <value>', `Sort results (${SEARCH_FILTER_GROUPS.sort_by.values.join('|')})`)
+    .option(
+      '--note-type <value>',
+      `Filter note type (${SEARCH_FILTER_GROUPS.note_type.values.join('|')})`
+    )
+    .option(
+      '--publish-time <value>',
+      `Filter publication time (${SEARCH_FILTER_GROUPS.publish_time.values.join('|')})`
+    )
     .action(
       async (opts: {
         keyword: string;

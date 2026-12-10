@@ -10,21 +10,31 @@ import { existsSync, statSync } from 'fs';
 import { PublishBaseService } from './publish-base.service';
 
 import { validatePublishVisibility } from './publish-editor';
-import type { PublishDeclarations, PublishVisibility } from './publish.types';
+import type { PublishDeclarations, PublishFormOptions, PublishVisibility } from './publish.types';
 import { validatePublishDeclarations } from './publish-declarations';
 
 export class VideoPublishService extends PublishBaseService {
-  async publishVideo(
+  publishVideo(
     title: string,
     content: string,
     videoPath: string,
-    tags: string = '',
+    tags = '',
     browserPath?: string,
     visibility?: PublishVisibility,
     declarations?: PublishDeclarations
   ): Promise<PublishResult> {
-    validatePublishVisibility(visibility);
-    validatePublishDeclarations(declarations);
+    return this.publishWithOptions(title, content, videoPath, { tags, browserPath, visibility, declarations });
+  }
+
+  async publishWithOptions(
+    title: string,
+    content: string,
+    videoPath: string,
+    options: PublishFormOptions = {}
+  ): Promise<PublishResult> {
+    const { tags = '', browserPath } = options;
+    validatePublishVisibility(options.visibility);
+    validatePublishDeclarations(options.declarations);
     // Validate inputs
     this.validateVideoInputs(title, content, videoPath);
 
@@ -35,7 +45,7 @@ export class VideoPublishService extends PublishBaseService {
       const page = await this.getBrowserManager().createPage(false, browserPath, true);
 
       try {
-        const noteId = await this.executeVideoPublishWorkflow(page, title, content, resolvedVideoPath, tags, visibility, declarations);
+        const noteId = await this.executeVideoPublishWorkflow(page, title, content, resolvedVideoPath, options);
 
         // Save cookies
         await this.getBrowserManager().saveCookiesFromPage(page).catch((error) => {
@@ -84,9 +94,7 @@ export class VideoPublishService extends PublishBaseService {
     title: string,
     content: string,
     videoPath: string,
-    tags: string,
-    visibility?: PublishVisibility,
-    declarations?: PublishDeclarations
+    options: PublishFormOptions
   ): Promise<string | null> {
     // Navigate to video upload page
     await this.getBrowserManager().navigateWithRetry(
@@ -118,10 +126,7 @@ export class VideoPublishService extends PublishBaseService {
     // Fill in content
     await this.fillContent(page, content);
 
-    await this.preparePublishForm(page, tags, visibility, declarations);
-
-    // Submit the video
-    return await this.submitPost(page, VIDEO_TIMEOUTS.COMPLETION_TIMEOUT);
+    return this.submitConfiguredPost(page, options, VIDEO_TIMEOUTS.COMPLETION_TIMEOUT);
   }
 
   private validateAndResolveVideoPath(videoPath: string): string {

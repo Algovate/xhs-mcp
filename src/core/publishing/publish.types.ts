@@ -17,6 +17,13 @@ export interface PublishDeclarations {
   aiGenerated?: boolean;
 }
 
+export interface PublishFormOptions {
+  tags?: string;
+  browserPath?: string;
+  visibility?: PublishVisibility;
+  declarations?: PublishDeclarations;
+}
+
 export interface PublishServiceConfig {
   config: any; // Will be properly typed when we import Config
 }

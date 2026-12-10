@@ -100,6 +100,12 @@ Status: ✅ Valid
 ...
 ```
 
+#### 3. Browser tests
+
+- `search-readiness.test.ts` covers fresh search responses, filter combinations, sort-only refreshes, competing requests, updated note metadata, errors, and navigation interruptions.
+- `feed-comments.test.ts` covers top-level limits, hidden end markers, closed comments, stalled loading, and detail calls without a limit.
+- `publish-editor.test.ts` covers topic selection, a missing topic, audience selection, and declaration controls. It also checks that ambiguous controls or settings cleared during submission preparation prevent the click.
+
 ## 🔧 Test Fixtures
 
 ### fixtures/Bert.jpg
@@ -116,7 +122,7 @@ When adding new tests:
 
 1. Place integration tests in `tests/integration/`
 2. Add test data to `tests/fixtures/`
-3. Follow the naming convention: `*.test.js`
+3. Use `*.test.ts` for source-level tests and `*.test.js` for existing JavaScript suites
 4. Include clear test descriptions and expected outputs
 5. Update this README with test coverage information
 

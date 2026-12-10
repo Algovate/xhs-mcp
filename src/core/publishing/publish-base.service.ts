@@ -11,10 +11,14 @@ import { logger } from '../../shared/logger';
 import { sleep } from '../../shared/utils';
 import { ImageDownloader } from '../../shared/image-downloader';
 import { submitPublishForm } from './publish-submission';
-import { insertPublishTopics, setPublishVisibility } from './publish-editor';
-import type { PublishDeclarations, PublishVisibility } from './publish.types';
-import { applyPublishDeclarations } from './publish-declarations';
-import { COMMON_STATUS_SELECTORS, COMMON_TEXT_PATTERNS, COMMON_FILE_SELECTORS } from '../../shared/selectors';
+import { insertPublishTopics, withPublishVisibility } from './publish-editor';
+import type { PublishDeclarations, PublishFormOptions, PublishVisibility } from './publish.types';
+import { withPublishDeclarations } from './publish-declarations';
+import {
+  COMMON_STATUS_SELECTORS,
+  COMMON_TEXT_PATTERNS,
+  COMMON_FILE_SELECTORS,
+} from '../../shared/selectors';
 
 // Constants for video publishing
 export const VIDEO_TIMEOUTS = {
@@ -438,27 +442,66 @@ export abstract class PublishBaseService extends BaseService {
     }
   }
 
-  protected async preparePublishForm(
+  protected preparePublishForm(
     page: Page,
     tags: string,
     visibility?: PublishVisibility,
     declarations?: PublishDeclarations
   ): Promise<void> {
-    const topicNames = tags.split(',').map((tag) => tag.trim().replace(/^#+/, '').trim()).filter(Boolean);
+    return this.withPublishFormOptions(page, { tags, visibility, declarations }, async () => {});
+  }
+
+  protected submitConfiguredPost(
+    page: Page,
+    options: PublishFormOptions,
+    timeout?: number
+  ): Promise<string | null> {
+    return this.withPublishFormOptions(page, options, (verify) =>
+      this.submitPost(page, timeout, verify)
+    );
+  }
+
+  private async withPublishFormOptions<T>(
+    page: Page,
+    { tags = '', visibility, declarations }: PublishFormOptions,
+    submit: (verify?: () => Promise<void>) => Promise<T>
+  ): Promise<T> {
+    const topicNames = tags
+      .split(',')
+      .map((tag) => tag.trim().replace(/^#+/, '').trim())
+      .filter(Boolean);
     if (topicNames.length > 0) {
       const editor = await this.findContentElement(page);
       if (!editor) throw new PublishError('Could not find the topic editor');
-      await insertPublishTopics(page, editor, topicNames, Math.min(this.config.browser.defaultTimeout, 2500));
+      await insertPublishTopics(
+        page,
+        editor,
+        topicNames,
+        Math.min(this.config.browser.defaultTimeout, 2500)
+      );
     }
-    if (visibility !== undefined) {
-      await setPublishVisibility(page, visibility, Math.min(this.config.browser.defaultTimeout, 5000));
-    }
-    if (declarations) {
-      await applyPublishDeclarations(page, declarations, Math.min(this.config.browser.defaultTimeout, 5000));
-    }
+    const timeout = Math.min(this.config.browser.defaultTimeout, 5000);
+    const finish = async (verifyVisibility?: () => Promise<void>) => {
+      if (!declarations?.original && !declarations?.aiGenerated) return submit(verifyVisibility);
+
+      return withPublishDeclarations(page, declarations, timeout, async (verifyDeclarations) => {
+        const verify = async () => {
+          await verifyDeclarations();
+          await verifyVisibility?.();
+        };
+        await verify();
+        return submit(verify);
+      });
+    };
+    if (visibility === undefined) return finish();
+    return withPublishVisibility(page, visibility, timeout, finish);
   }
 
-  protected submitPost(page: Page, timeout = 60_000): Promise<string | null> {
-    return submitPublishForm(page, timeout);
+  protected submitPost(
+    page: Page,
+    timeout = 60_000,
+    verify?: () => Promise<void>
+  ): Promise<string | null> {
+    return submitPublishForm(page, timeout, verify);
   }
 }

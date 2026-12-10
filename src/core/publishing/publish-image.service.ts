@@ -9,21 +9,31 @@ import { join } from 'path';
 import { PublishBaseService } from './publish-base.service';
 
 import { validatePublishVisibility } from './publish-editor';
-import type { PublishDeclarations, PublishVisibility } from './publish.types';
+import type { PublishDeclarations, PublishFormOptions, PublishVisibility } from './publish.types';
 import { validatePublishDeclarations } from './publish-declarations';
 
 export class ImagePublishService extends PublishBaseService {
-  async publishNote(
+  publishNote(
     title: string,
     content: string,
     imagePaths: string[],
-    tags: string = '',
+    tags = '',
     browserPath?: string,
     visibility?: PublishVisibility,
     declarations?: PublishDeclarations
   ): Promise<PublishResult> {
-    validatePublishVisibility(visibility);
-    validatePublishDeclarations(declarations);
+    return this.publishWithOptions(title, content, imagePaths, { tags, browserPath, visibility, declarations });
+  }
+
+  async publishWithOptions(
+    title: string,
+    content: string,
+    imagePaths: string[],
+    options: PublishFormOptions = {}
+  ): Promise<PublishResult> {
+    const { tags = '', browserPath } = options;
+    validatePublishVisibility(options.visibility);
+    validatePublishDeclarations(options.declarations);
     // Validate inputs
     if (!title?.trim()) {
       throw new PublishError('Note title cannot be empty');
@@ -126,9 +136,7 @@ export class ImagePublishService extends PublishBaseService {
         // Fill in content
         await this.fillContent(page, content);
 
-        await this.preparePublishForm(page, tags, visibility, declarations);
-
-        const noteId = await this.submitPost(page);
+        const noteId = await this.submitConfiguredPost(page, options);
 
         // Save cookies
         await this.getBrowserManager().saveCookiesFromPage(page).catch((error) => {

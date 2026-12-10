@@ -10,7 +10,7 @@ export const SEARCH_FILTER_GROUPS = {
 
 type Field = keyof typeof SEARCH_FILTER_GROUPS;
 export type SearchFilters = { [K in Field]?: (typeof SEARCH_FILTER_GROUPS)[K]['values'][number] };
-type FilterOption = { group: string; value: string };
+type FilterOption = { field: Field; group: string; value: string };
 
 export function resolveSearchFilters(filters?: SearchFilters): FilterOption[] {
   if (filters === undefined) return [];
@@ -34,7 +34,7 @@ export function resolveSearchFilters(filters?: SearchFilters): FilterOption[] {
         { field, value }
       );
     }
-    if (value !== values[0]) options.push({ group: label, value });
+    if (value !== values[0]) options.push({ field, group: label, value });
   }
   return options;
 }
@@ -90,4 +90,48 @@ export async function openSearchFilter(
       error instanceof Error ? error : undefined
     );
   }
+}
+
+// The web search request represents UI selections as tags. Older requests
+// also carry sort and note type directly.
+const requestTags: Record<Field, string> = {
+  sort_by: 'sort_type',
+  note_type: 'filter_note_type',
+  publish_time: 'filter_note_time',
+};
+const requestValues: Readonly<Record<string, readonly (string | number)[]>> = {
+  最新: ['time_descending'],
+  最多点赞: ['popularity_descending'],
+  最多评论: ['comment_descending'],
+  最多收藏: ['collect_descending'],
+  视频: ['视频笔记', 1, '1'],
+  图文: ['普通笔记', 2, '2'],
+};
+
+export function matchesSearchFilters(
+  body: Record<string, unknown>,
+  selected: FilterOption[]
+): boolean {
+  const tags = Array.isArray(body.filters) ? body.filters : [];
+  const topLevel: Record<Field, unknown> = {
+    sort_by: body.sort ?? body.sort_type,
+    note_type: body.note_type ?? body.type,
+    publish_time: body.publish_time ?? body.time_filter ?? body.time,
+  };
+  const selections = new Map(selected.map(({ field, value }) => [field, value]));
+  const defaultValues: Record<Field, readonly (number | string)[]> = {
+    sort_by: ['综合', 'general'],
+    note_type: ['不限', 0, '0'],
+    publish_time: ['不限'],
+  };
+  return (Object.keys(SEARCH_FILTER_GROUPS) as Field[]).every((field) => {
+    const value = selections.get(field);
+    const group = tags.find((entry) => entry?.type === requestTags[field]);
+    const applied = group ? group.tags : [topLevel[field]];
+    const allowed =
+      value === undefined ? defaultValues[field] : [value, ...(requestValues[value] ?? [])];
+    if (!Array.isArray(applied)) return false;
+    if (value === undefined && (!applied.length || applied[0] === undefined)) return true;
+    return applied.length === 1 && allowed.includes(applied[0]);
+  });
 }

@@ -17,7 +17,8 @@ class Fixture extends BrowserManager {
   constructor(
     private readonly more: boolean,
     private readonly scroll: boolean,
-    private readonly empty = false
+    private readonly empty = false,
+    private readonly marker = ''
   ) {
     super();
   }
@@ -32,6 +33,7 @@ class Fixture extends BrowserManager {
         body: `
           <div class="comments-container" style="height: 80px; overflow: auto">
             <div class="parent-comment" style="margin-top: 100px">Comment</div>
+            ${this.marker}
           </div>
           <script>
             const comments = { list: ${JSON.stringify(this.empty ? [] : [{ id: 'one', content: 'First', subComments: [{ id: 'reply' }] }])}, hasMore: ${this.more} };
@@ -116,4 +118,31 @@ test('rejects an invalid comment limit before opening a page', async () => {
     throw new Error('Unexpected browser launch');
   };
   await assert.rejects(detail(manager, 0), { errorCode: 'InvalidCommentLimit' });
+});
+
+test('ignores hidden end markers when the page says more comments are available', async () => {
+  const result = await detail(
+    new Fixture(
+      true,
+      true,
+      false,
+      '<div class="end-container" style="visibility:hidden">THE END</div>'
+    ),
+    2
+  );
+  assert.equal(Reflect.get(result.detail.comments as object, 'count'), 2);
+  assert.equal(Reflect.get(result.detail.comments as object, 'hasMore'), true);
+});
+
+test('returns completed empty results when comments are closed', async () => {
+  const result = await detail(
+    new Fixture(true, false, true, '<div class="no-comments-text">评论已关闭</div>'),
+    2
+  );
+  assert.deepEqual(result.detail.comments, {
+    list: [],
+    count: 0,
+    hasMore: false,
+    stopReason: 'end',
+  });
 });
