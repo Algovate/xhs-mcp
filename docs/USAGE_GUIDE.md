@@ -17,6 +17,10 @@ npm install -g xhs-mcp
 xhs-mcp --help
 ```
 
+### npm 安装与源码运行
+
+本指南中的阅读、作者、收藏、话题和本地会话检查功能需要 `0.9.0` 或更高版本。从源码试用时，在仓库目录执行 `npm ci`，将示例中的 `npx xhs-mcp` 替换为 `npm run dev --`。接入 MCP 客户端前执行 `npm run build`，再将启动命令配置为 `node /绝对路径/dist/xhs-mcp.cjs mcp`。
+
 ### 首次使用
 
 1. **检查浏览器依赖**
@@ -34,7 +38,9 @@ npx xhs-mcp login --timeout 120
 npx xhs-mcp status
 ```
 
-通过远程 MCP 使用时，可调用 `xhs_auth_qrcode` 在客户端显示登录二维码。扫码后调用 `xhs_auth_status` 检查登录结果。
+通过远程 MCP 使用时，可调用 `xhs_auth_qrcode` 在客户端显示登录二维码。扫码后调用 `xhs_auth_status` 在线确认登录。
+
+从 `0.9.0` 开始支持 `npx xhs-mcp status --local`。它只检查已有本地会话，`savedSession` 为 `present`、`missing` 或 `unreadable`。同理，MCP 资源 `xhs://status` 报告本地会话状态和工具数，在线验证仍使用 `xhs_auth_status`。
 
 ## 📝 内容发布
 
@@ -147,15 +153,57 @@ MCP 的 `xhs_search_note` 使用 `filters` 对象，例如 `{"sort_by":"最新",
 npx xhs-mcp usernote list [-l 20] [--cursor <cursor>]
 ```
 
-### 读取笔记评论
+### 阅读笔记与一级评论
 
-在 MCP 的 `xhs_get_note_detail` 传入 `comment_limit`，可读取 1 至 100 条一级评论。结果位于 `detail.comments`，包含 `list`、实际条数 `count`、是否还有更多的 `hasMore` 和停止原因 `stopReason`。`hasMore` 无法判断时返回 `null`。省略参数时保留详情原有响应。
+从 `0.9.0` 开始支持按 ID 或完整笔记链接读取详情。搜索或推荐返回的访问 token 会保存到同一登录会话的引用缓存。会话变化或缓存过期后，请重新搜索，或传入含 `xsec_token` 的完整链接。完整链接支持 `https://www.xiaohongshu.com/explore/…` 和同域名的 `/discovery/item/…`。
+
+```bash
+npx xhs-mcp read "$note_id" --comment-limit 20
+npx xhs-mcp read "$note_url"
+npx xhs-mcp read "$note_id" --xsec-token "$note_token"
+```
+
+MCP 的 `xhs_get_note_detail` 接收 `feed_id` 或 `note_url`，可选 `xsec_token`。显式 token 优先于缓存。两个目标参数同时传入时，ID 必须一致。显式 token 与链接中的 token 冲突时会报错。缓存未命中返回 `NoteReferenceMissing`。
+
+CLI 的 `--comment-limit` 和 MCP 的 `comment_limit` 都接受 1 至 100。一级评论位于 `detail.comments`，包括 `list`、`count`、`hasMore` 和 `stopReason`。无法判断是否还有更多时，`hasMore` 为 `null`。省略上限时保留详情原有响应。
+
+### 作者、个人收藏与话题
+
+以下命令和对应工具从 `0.9.0` 开始可用。
+
+| CLI | MCP | 返回内容 |
+| --- | --- | --- |
+| `npx xhs-mcp whoami` | `xhs_get_self_profile` | 当前登录账号的基本资料 |
+| `npx xhs-mcp user "$user_id"` | `xhs_get_public_profile` | 公开作者资料，参数 `user_id` 为内部用户 ID |
+| `npx xhs-mcp user-posts "$user_id" --limit 10` | `xhs_get_author_notes` | 公开作者主页首屏的笔记，`scope` 为 `first_page` |
+| `npx xhs-mcp favorites --limit 10` | `xhs_list_favorites` | 当前账号的收藏笔记 |
+| `npx xhs-mcp topics "露营" --limit 10` | `xhs_search_topics` | 已与当前查询结果核对的话题候选 |
+
+作者笔记、收藏和话题的 `limit` 默认为 20，范围为 1 至 50。收藏的 `stopReason` 说明为何停止读取：
+
+- `limit` 表示达到请求上限。
+- `end` 表示确认见底。
+- `stalled` 表示加载停滞，`complete` 为 `false`，并保留已读取的条目。
 
 ### 评论笔记
 
+稳定版的显式参数用法：
+
 ```bash
-npx xhs-mcp comment --feed-id <feed_id> --xsec-token <token> -n "很棒的内容！"
+npx xhs-mcp comment --feed-id "$note_id" --xsec-token "$note_token" -n "很棒的内容！"
 ```
+
+从 `0.9.0` 开始也接受缓存中的笔记 ID 或完整笔记链接：
+
+```bash
+npx xhs-mcp comment --note-url "$note_url" -n "很棒的内容！"
+```
+
+MCP 对应 `xhs_comment_on_note`，内容参数为 `note`。从 `0.9.0` 开始，CLI 和 MCP 在实际点击提交前再次核对笔记和输入，平台明确拒绝时返回 `CommentRejected`，提交后无法确认结果时返回 `CommentUnconfirmed`。收到未确认结果时，请先到笔记检查，再决定是否重试。
+
+### 删除自己的笔记
+
+从创作者中心列表确认目标 ID，再通过 CLI 的 `usernote delete --note-id` 或 MCP 的 `xhs_delete_note` 传入 `note_id`。`0.9.0` 将按最近发布删除标为弃用，同时传两个目标参数会报错。
 
 ## 🤖 MCP 服务器模式
 
@@ -235,7 +283,7 @@ XHS-MCP 现在支持直接使用 HTTP/HTTPS 图片 URL 进行发布，无需手�
 
 #### 下载位置
 
-默认情况下，下载的图片会保存在项目根目录的 `temp_images/` 文件夹中：
+默认情况下，下载的图片会保存在运行 CLI 或 MCP 进程的工作目录下的 `temp_images/` 中。
 
 ```
 xhs-mcp/
@@ -290,16 +338,7 @@ npx xhs-mcp publish --media-paths "https://example.com/large-image.jpg"
 npx xhs-mcp publish --media-paths "https://example.com/large-image.jpg"
 ```
 
-### 2. 预下载图片
-
-对于大批量发布，可以先下载图片到本地：
-
-```bash
-# 使用测试脚本下载图片
-node examples/test-image-url-download.js
-```
-
-### 3. 合理控制并发
+### 2. 合理控制并发
 
 避免同时运行多个发布任务，建议串行执行。
 
@@ -345,16 +384,14 @@ rm -rf temp_images/
 
 ### 验证 MCP 连接
 
-```bash
-echo '{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}' | npx xhs-mcp mcp
-```
+在源码目录运行 `npm run build && npm run verify:package` 可验证 CLI、MCP 握手和工具列表。要用已登录测试账号验证在线读取，手动运行 `node scripts/smoke-readonly.js --keyword "露营"`。脚本只调用读取工具，输出逐项状态。
 
 ## 📚 更多资源
 
-- [图片 URL 发布完整指南](./examples/image-url-publish.md)
-- [项目结构文档](./PROJECT_STRUCTURE.md)
+- [示例与媒体素材](../examples/README.md)
 - [HTTP 传输文档](./HTTP_TRANSPORTS.md)
-- [测试脚本](./examples/test-image-url-download.js)
+- [测试指南](../tests/README.md)
+- [npm 发布指南](./PUBLISH_GUIDE.md)
 
 ## 🤝 获取帮助
 

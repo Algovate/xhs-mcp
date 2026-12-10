@@ -61,7 +61,7 @@ Returns server status and supported transports.
 {
   "status": "healthy",
   "server": "xhs-mcp",
-  "version": "0.8.16",
+  "version": "0.9.0",
   "transports": ["streamable-http", "sse"]
 }
 ```
@@ -165,7 +165,7 @@ npx tsx --test tests/integration/http-access.test.ts
 
 ## Configuration
 
-The default HTTP port is 3000. Use `XHS_PORT` or `XHS_HOST` for environment defaults. Explicit `--port` and `--host` take precedence. Set `XHS_ENABLE_LOGGING=true` for detailed logging.
+The default HTTP port is 3000. Starting in `0.9.0`, `XHS_PORT` and `XHS_HOST` set environment defaults. Explicit `--port` and `--host` take precedence. The npm `0.8.16` CLI uses the explicit flags. Set `XHS_ENABLE_LOGGING=true` for detailed logging.
 
 ## HTTP Access
 

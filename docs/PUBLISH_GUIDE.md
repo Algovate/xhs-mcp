@@ -1,135 +1,61 @@
-# 📦 NPM 发布指南
+# npm 发布指南
 
-## 🚀 发布流程
+已发布的 npm 版本号不可重复使用。如果 `package.json` 仍显示一个已发布的版本，请先在源码中选定并提交新版本，再打包发布。仓库当前的 `postversion` 会推送分支和标签。下面的版本命令跳过该脚本，方便单独审核版本提交和发布产物。
 
-### 1. 发布前检查
+## 检查代码和版本
+
+在准备好的源码目录运行：
 
 ```bash
-# 运行预发布检查脚本
-node scripts/pre-publish-check.js
-
-# 或手动检查
-npm run build
+npm ci
+npm test
 npm run lint
 npm run format:check
+npm view xhs-mcp dist-tags --registry=https://registry.npmjs.org
 ```
 
-### 2. 版本管理
+需要修改版本时，将 `NEW_VERSION` 设为待发布的版本号，再运行：
 
 ```bash
-# 查看当前版本
-npm version
-
-# 更新版本号
-npm version patch   # 0.6.0 → 0.6.1 (bug修复)
-npm version minor   # 0.6.0 → 0.7.0 (新功能)
-npm version major   # 0.6.0 → 1.0.0 (重大变更)
-
-# 预发布版本
-npm version prerelease --preid=beta  # 0.6.0 → 0.6.1-beta.0
-npm version prerelease --preid=alpha # 0.6.0 → 0.6.1-alpha.0
+npm version "${NEW_VERSION:?set NEW_VERSION to the release version}" --no-git-tag-version --ignore-scripts
+git diff -- package.json package-lock.json
 ```
 
-### 3. 发布到 NPM
+在打包前确认源码提交、版本号与计划发布的内容一致，并更新 README 和使用指南中的版本适用范围。
 
-#### 首次发布
-```bash
-# 登录 NPM (如果未登录)
-npm login
+## 打包和验证
 
-# 发布到 NPM
-npm publish
-```
-
-#### 预发布版本
-```bash
-# 发布 beta 版本
-npm publish --tag beta
-
-# 发布 alpha 版本
-npm publish --tag alpha
-```
-
-#### 发布特定版本
-```bash
-# 发布特定版本
-npm publish 0.6.1
-
-# 发布并打标签
-npm publish --tag latest
-```
-
-### 4. 发布后验证
+`npm pack` 会通过 `prepack` 构建 CLI、验证 MCP 握手并列出工具。把发布包放在临时目录，以便先安装验证再上传同一个文件。
 
 ```bash
-# 验证包已发布
-npm view xhs-mcp
+release_dir=$(mktemp -d)
+release_version=$(node -p "require('./package.json').version")
+npm pack --pack-destination "$release_dir"
+tarball="$release_dir/xhs-mcp-$release_version.tgz"
 
-# 测试安装
-npx xhs-mcp --help
-
-# 检查版本
-npm view xhs-mcp version
+tar -tf "$tarball"
+npm install --prefix "$release_dir/verify" --ignore-scripts "$tarball"
+node scripts/verify-package.js "$release_dir/verify/node_modules/xhs-mcp"
 ```
 
-## 📋 发布检查清单
+确认清单只包含运行产物、许可和公开文档。安装验证使用 `--ignore-scripts` 跳过安装时的浏览器下载，仅检查 CLI 和 MCP 协议启动。如需验证实际读取功能，可在测试账号下运行 [只读冒烟检查](../tests/README.md)。
 
-### 发布前
-- [ ] 代码构建成功 (`npm run build`)
-- [ ] 代码质量检查通过 (`npm run lint`)
-- [ ] 代码格式检查通过 (`npm run format:check`)
-- [ ] 所有测试通过 (如果有)
-- [ ] 版本号已更新
-- [ ] CHANGELOG.md 已更新
-- [ ] README.md 文档完整
-- [ ] package.json 元数据完整
+## 发布并核对 npm
 
-### 发布中
-- [ ] 已登录 NPM (`npm whoami`)
-- [ ] 选择正确的发布标签
-- [ ] 确认发布范围 (public/private)
-
-### 发布后
-- [ ] 验证包在 NPM 上可见
-- [ ] 测试安装和运行
-- [ ] 更新 GitHub 标签
-- [ ] 通知用户新版本
-
-## 🔄 自动化发布 (推荐)
-
-### 使用 npm version 脚本
 ```bash
-# 自动构建、提交、打标签
-npm version patch
-# 这会自动运行:
-# 1. npm run build
-# 2. git add -A dist
-# 3. git commit -m "v0.6.1"
-# 4. git tag v0.6.1
-# 5. git push && git push --tags
+npm whoami --registry=https://registry.npmjs.org
+npm publish "$tarball" --access public --tag latest --registry=https://registry.npmjs.org
 ```
 
-### 使用 GitHub Actions (可选)
-创建 `.github/workflows/publish.yml` 实现自动发布。
+如果 `npm whoami` 显示未授权，先执行 `npm login --registry=https://registry.npmjs.org`。npm 可能在发布时另行提示浏览器授权。预发布时使用独立版本号和 `--tag beta`，让 `latest` 继续指向稳定版本。
 
-## ⚠️ 注意事项
+上传成功后，等待 registry 能查询到新版本，再核对标签和校验值：
 
-1. **版本冲突**: 确保版本号唯一，不能重复发布
-2. **标签管理**: 使用 `--tag` 参数管理发布渠道
-3. **权限检查**: 确保有包的发布权限
-4. **回滚策略**: 如果发布有问题，可以发布补丁版本
-5. **文档同步**: 发布后及时更新文档和示例
+```bash
+npm view xhs-mcp dist-tags --registry=https://registry.npmjs.org
+npm view "xhs-mcp@$release_version" dist.shasum --registry=https://registry.npmjs.org
+shasum -a 1 "$tarball"
+npx --package="xhs-mcp@$release_version" xhs-mcp --help
+```
 
-## 🏷️ 版本标签说明
-
-- `latest`: 默认标签，稳定版本
-- `beta`: 测试版本，功能完整但可能有bug
-- `alpha`: 早期版本，功能可能不完整
-- `next`: 下一个主要版本的预览
-
-## 📊 发布监控
-
-发布后可以通过以下方式监控：
-- NPM 下载统计: https://www.npmjs.com/package/xhs-mcp
-- GitHub 发布页面: https://github.com/algovate/xhs-mcp/releases
-- 用户反馈: Issues 和 Discussions
+npm 的 `dist.shasum` 应与打包文件一致。稳定版的 `latest` 应指向本次发布版本。

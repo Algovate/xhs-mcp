@@ -17,6 +17,8 @@
 
 从 0.8.15 或更早版本升级时，请同时更新 CLI 和 MCP 服务器，并重启正在运行的 MCP 服务器。0.8.16 会读取已有 Cookie，并按登录会话保存后续更新。
 
+阅读、作者、收藏、话题和本地会话检查从 `0.9.0` 开始提供。
+
 ## ✨ 功能
 
 - 认证：登录、登出、状态检查
@@ -35,6 +37,8 @@
 
 ## 📋 可用工具
 
+运行 `npx xhs-mcp tools` 查看当前版本提供的工具。
+
 - `xhs_auth_login`、`xhs_auth_qrcode`、`xhs_auth_logout`、`xhs_auth_status`
 - `xhs_discover_feeds`、`xhs_search_note`、`xhs_get_note_detail`
 - `xhs_get_self_profile`、`xhs_get_public_profile`、`xhs_get_author_notes`（账号和作者）
@@ -46,14 +50,18 @@
   - **视频发布**：恰好1个视频文件
   - **混合使用**：支持图片URL和本地路径混合
 
-`status --local` 检查本地 Cookie 会话，`status` 验证在线登录。删除笔记建议显式传 `--note-id`。
+## 试用当前源码
+
+在源码目录运行 `npm ci`，再使用 `npm run dev -- <命令>`。接入 MCP 客户端时，先运行 `npm run build`，然后将服务器命令设为 `node /绝对路径/dist/xhs-mcp.cjs mcp`。
+
+`status --local` 检查本地保存的 Cookie 会话，`status` 验证在线登录。删除笔记时优先传入明确的 `--note-id`。
 
 ### 作者、收藏与话题
 
 ```bash
 npx xhs-mcp whoami
-npx xhs-mcp user <内部用户-ID>
-npx xhs-mcp user-posts <内部用户-ID> --limit 10
+npx xhs-mcp user "$user_id"
+npx xhs-mcp user-posts "$user_id" --limit 10
 npx xhs-mcp favorites --limit 10
 npx xhs-mcp topics "露营" --limit 10
 ```
@@ -62,11 +70,11 @@ npx xhs-mcp topics "露营" --limit 10
 
 ### 阅读笔记
 
-登录后，`search` 或 `feeds` 返回的笔记可直接按 ID 阅读。没有缓存时，可传完整笔记链接或显式 token。评论只有收到本次提交的确认才返回成功，结果未确认时先到笔记检查。
+同一登录会话内，可按 ID 阅读搜索或推荐结果中带访问 token 的笔记。缓存未命中时，传入含 `xsec_token` 的完整笔记链接或使用 `--xsec-token`。收到 `CommentUnconfirmed` 时，先到笔记检查再重试。
 
 ```bash
-npx xhs-mcp read <note-id> --comment-limit 20
-npx xhs-mcp read '<full-note-url>'
+npx xhs-mcp read "$note_id" --comment-limit 20
+npx xhs-mcp read "$note_url"
 ```
 
 ## 🚀 快速开始（MCP）
@@ -100,11 +108,7 @@ XHS_ENABLE_LOGGING=true npx xhs-mcp mcp
 > }
 > ```
 
-验证 MCP 连接：
-
-```bash
-echo '{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}' | npx xhs-mcp mcp
-```
+要验证实际 MCP 握手，在源码目录运行 `npm run build && npm run verify:package`。
 
 ### HTTP 模式
 
@@ -148,7 +152,6 @@ npx xhs-mcp usernote list [-l 20] [--cursor <cursor>] [-b /path/to/chromium]
 
 # 删除用户笔记
 npx xhs-mcp usernote delete --note-id <id> [-b /path/to/chromium]
-npx xhs-mcp usernote delete --last-published [-b /path/to/chromium]
 
 # 互动
 npx xhs-mcp comment --feed-id <id> --xsec-token <token> -n "Nice!" [-b /path/to/chromium]

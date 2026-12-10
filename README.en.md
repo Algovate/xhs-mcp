@@ -17,6 +17,8 @@ Unified CLI `xhs-mcp` with built-in MCP server subcommand. Automate XiaoHongShu 
 
 When upgrading from 0.8.15 or earlier, update both the CLI and MCP server and restart any running MCP instances. Version 0.8.16 reads existing cookies and stores subsequent updates by login session.
 
+The read, author, favorites, topic search, and local session commands are available starting in `0.9.0`.
+
 ## ✨ Features
 
 - Auth: login, logout, status check
@@ -33,25 +35,31 @@ When upgrading from 0.8.15 or earlier, update both the CLI and MCP server and re
 
 ## 📋 Tools
 
+Run `npx xhs-mcp tools` to see the tools in the installed version.
+
 - `xhs_auth_login`, `xhs_auth_qrcode`, `xhs_auth_logout`, `xhs_auth_status`
 - `xhs_discover_feeds`, `xhs_search_note`, `xhs_get_note_detail`
 - `xhs_get_self_profile`, `xhs_get_public_profile`, `xhs_get_author_notes` (account and author profiles)
 - `xhs_list_favorites`, `xhs_search_topics` (favorites and topics)
 - `xhs_comment_on_note`
-- `xhs_get_user_notes`, `xhs_delete_note` (user note management)
+- `xhs_get_user_notes`, `xhs_get_note_stats`, `xhs_delete_note` (Creator Center notes and metrics)
 - `xhs_publish_content` (unified interface: `type`, `title`, `content`, `media_paths`, `tags`)
   - **Images**: 1-18 image files or URLs
   - **Videos**: exactly 1 video file
   - **Mixed**: Support image URLs and local paths together
 
-Use `status --local` to inspect the saved session and `status` to verify login online. Pass `--note-id` when deleting a specific note.
+## Try the source checkout
+
+Run `npm ci` in the checkout, then use `npm run dev -- <command>`. To connect an MCP client to this build, run `npm run build` and configure the server command as `node /absolute/path/dist/xhs-mcp.cjs mcp`.
+
+In this checkout, `status --local` inspects the saved Cookie session and `status` verifies login online. Pass `--note-id` to identify the exact note to delete.
 
 ### Authors, favorites and topics
 
 ```bash
 npx xhs-mcp whoami
-npx xhs-mcp user <internal-user-id>
-npx xhs-mcp user-posts <internal-user-id> --limit 10
+npx xhs-mcp user "$user_id"
+npx xhs-mcp user-posts "$user_id" --limit 10
 npx xhs-mcp favorites --limit 10
 npx xhs-mcp topics "camping" --limit 10
 ```
@@ -60,11 +68,11 @@ Public posts are limited to the first profile page. Use `usernote list` for your
 
 ### Read a note
 
-After login, read a note by ID from `search` or `feeds`. For a cache miss, use a full note URL or supply its token explicitly. If a comment result is unconfirmed, check the note before retrying.
+In the same signed-in session, read a note by ID when search or feeds returned an access token for it. On a cache miss, pass a full note URL containing `xsec_token` or use `--xsec-token`. If you receive `CommentUnconfirmed`, check the note before retrying.
 
 ```bash
-npx xhs-mcp read <note-id> --comment-limit 20
-npx xhs-mcp read '<full-note-url>'
+npx xhs-mcp read "$note_id" --comment-limit 20
+npx xhs-mcp read "$note_url"
 ```
 
 ## 🚀 Quick Start (MCP)
@@ -96,11 +104,7 @@ XHS_ENABLE_LOGGING=true npx xhs-mcp mcp
 > }
 > ```
 
-Verify MCP connection:
-
-```bash
-echo '{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}' | npx xhs-mcp mcp
-```
+To verify the MCP handshake, run `npm run build && npm run verify:package` in the source checkout.
 
 HTTP listens on `127.0.0.1` by default. A remote bind address set with `--host` requires `XHS_MCP_AUTH_TOKEN`.
 
@@ -124,7 +128,6 @@ npx xhs-mcp usernote list [-l 20] [--cursor <cursor>]
 
 # Delete user notes
 npx xhs-mcp usernote delete --note-id <id>
-npx xhs-mcp usernote delete --last-published
 
 # Interact
 npx xhs-mcp comment --feed-id <id> --xsec-token <token> -n "Nice!"
