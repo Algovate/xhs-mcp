@@ -9,6 +9,7 @@ import { join } from 'path';
 import fetch from 'node-fetch';
 import { InvalidImageError } from './errors';
 import { logger } from './logger';
+import { assertSafeImageUrl } from './media-security';
 
 export interface DownloadResult {
   originalUrl: string;
@@ -21,15 +22,18 @@ export class ImageDownloader {
   private saveDir: string;
   private timeout: number;
   private maxFileSize: number;
+  private allowPrivateNetwork: boolean;
 
   constructor(
     saveDir: string = './temp_images',
     timeout: number = 30000,
-    maxFileSize: number = 10 * 1024 * 1024 // 10MB default
+    maxFileSize: number = 10 * 1024 * 1024, // 10MB default
+    allowPrivateNetwork: boolean = false
   ) {
     this.saveDir = saveDir;
     this.timeout = timeout;
     this.maxFileSize = maxFileSize;
+    this.allowPrivateNetwork = allowPrivateNetwork;
 
     // Ensure save directory exists
     if (!existsSync(this.saveDir)) {
@@ -130,6 +134,10 @@ export class ImageDownloader {
       });
     }
 
+    if (!this.allowPrivateNetwork) {
+      await assertSafeImageUrl(imageUrl);
+    }
+
     // Generate filename and path
     const fileName = this.generateFileName(imageUrl);
     const localPath = join(this.saveDir, fileName);
@@ -153,12 +161,36 @@ export class ImageDownloader {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), this.timeout);
 
-      const response = await fetch(imageUrl, {
+      const maxRedirects = 5;
+      let currentUrl = imageUrl;
+      let response = await fetch(currentUrl, {
         signal: controller.signal,
+        redirect: 'manual',
         headers: {
           'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
         },
       });
+
+      for (let redirects = 0; redirects < maxRedirects; redirects++) {
+        if (response.status < 300 || response.status >= 400) {
+          break;
+        }
+        const location = response.headers.get('location');
+        if (!location) {
+          break;
+        }
+        currentUrl = new URL(location, currentUrl).toString();
+        if (!this.allowPrivateNetwork) {
+          await assertSafeImageUrl(currentUrl);
+        }
+        response = await fetch(currentUrl, {
+          signal: controller.signal,
+          redirect: 'manual',
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
+          },
+        });
+      }
 
       clearTimeout(timeoutId);
 

@@ -1,7 +1,7 @@
 import { Page } from 'puppeteer';
 import { assertTitleWidthValid, getTitleWidth } from '../../shared/title-validator';
 import { SELECTORS, TEXT_PATTERNS, VIDEO_TIMEOUTS } from './publish-base.service';
-import { join } from 'path';
+import { resolveSafeLocalMediaPath } from '../../shared/media-security';
 import { PublishResult } from '../../shared/types';
 import { PublishError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
@@ -130,10 +130,9 @@ export class VideoPublishService extends PublishBaseService {
   }
 
   private validateAndResolveVideoPath(videoPath: string): string {
-    const resolvedPath =
-      videoPath.startsWith('/') || videoPath.match(/^[a-zA-Z]:/)
-        ? videoPath
-        : join(process.cwd(), videoPath);
+    const resolvedPath = resolveSafeLocalMediaPath(videoPath, {
+      errorFactory: (message) => new PublishError(message),
+    });
 
     if (!existsSync(resolvedPath)) {
       throw new PublishError(`Video file not found: ${videoPath}`);

@@ -25,7 +25,7 @@ test('production downloader fetches and caches an image from a local HTTP server
     const address = server.address();
     assert(address && typeof address !== 'string');
     const base = `http://127.0.0.1:${address.port}`;
-    const downloader = new ImageDownloader(directory);
+    const downloader = new ImageDownloader(directory, 30000, 10 * 1024 * 1024, true);
     const first = await downloader.downloadImage(base + '/note.jpg');
     assert.equal(first.cached, false);
     assert.deepEqual(await readFile(first.localPath), image);
