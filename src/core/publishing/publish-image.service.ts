@@ -5,7 +5,7 @@ import { PublishError, InvalidImageError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
 import { sleep } from '../../shared/utils';
 import { existsSync, statSync } from 'fs';
-import { join } from 'path';
+import { resolveSafeLocalMediaPath } from '../../shared/media-security';
 import { PublishBaseService } from './publish-base.service';
 
 import { validatePublishVisibility } from './publish-editor';
@@ -171,11 +171,11 @@ export class ImagePublishService extends PublishBaseService {
 
     // Validate resolved paths
     for (const resolvedPath of resolvedPaths) {
-      // For local paths that aren't absolute, resolve them
-      const fullPath =
-        resolvedPath.startsWith('/') || resolvedPath.match(/^[a-zA-Z]:/)
-          ? resolvedPath
-          : join(process.cwd(), resolvedPath);
+      // Resolve and validate local path stays within allowed directories
+      const fullPath = resolveSafeLocalMediaPath(resolvedPath, {
+        extraAllowedDirs: [this.imageDownloader.getSaveDir()],
+        errorFactory: (message) => new InvalidImageError(message),
+      });
 
       if (!existsSync(fullPath)) {
         throw new InvalidImageError(`Image file not found: ${resolvedPath}`);
